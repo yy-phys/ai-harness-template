@@ -192,6 +192,18 @@ node scripts/verify-task.mjs --changed --dry-run
 - 初回初期化後に技術スタック・ディレクトリ構成・`e2eExemptSlices`・検証コマンド・CI を変更する場合は、`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml` を合意のうえ更新し、`node scripts/sync-ai-rules.mjs` と `node scripts/check-harness.mjs` を実行します（`.githooks/pre-commit` は変更を警告表示しつつコミットをブロックしません）。
 - `node scripts/sync-ai-rules.mjs` は既存アプリ実装や `.ai-rules/20-project-mutable.md` を破壊しない冪等操作です。
 
+### 開発規模に応じた段階拡張（トリガー駆動スケールガイド）
+
+初期構成や `AGENTS.md`（Core Rules）には中・大規模向けの重い仕組みを先入れせず、常時コンテキスト消費と小規模での過剰設計を抑えます。開発が進み以下の規模サイン（トリガー）が出た時点で、Project Configuration 変更として段階導入してください。
+
+| 規模サイン（トリガー） | 導入する手当て | 主な変更先 |
+| :--- | :--- | :--- |
+| テーブル増／AI が他スライス所有テーブルを直更新した | テーブルの Write 所有権を機械検知（所有モジュール外からの `INSERT`/`UPDATE`/`DELETE` 禁止） | `scripts/project-checks/*`（`customChecks`）または言語ネイティブ可視性 |
+| `sharedDomainDir` に複数エンティティが溜まり `verify:full` 昇格や競合が頻発 | `sharedDomainDir` を中核ドメイン単位にサブ分割し、更新入口と所有権を分離 | `.ai-rules/10-project-config.md`・ディレクトリ構成 |
+| 1 操作が 3 スライス以上の Public API 更新を跨ぎ始めた | 専用のオーケストレーションスライスまたは非同期イベント（Outbox 等）へ分離 | スライス構成・`docs/decisions/` |
+| スライス 10 超／`verify:task` > 60 秒／`verify:full` > 3〜5 分 | テストごとの DB 分離・E2E 並列化・CI シャーディングと Flaky ゼロ維持 | `harness.config.json`・`.github/workflows/ci.yml` |
+| 業務ルールが複雑化・仕様とテストの乖離リスクが増大 | 双方向 ID トレース有効化（`trace.enabled: true`） | `harness.config.json` |
+
 ---
 
 ## 6. テンプレートリポジトリ保守時の手順（人間向け）
