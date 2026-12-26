@@ -21,7 +21,7 @@ description: 実行メトリクス（.harness/metrics.jsonl）や学習メモ（
 
 ## Track A: 自律昇格（足し算 / ラチェット強化・事前停止不要）
 1. 2回以上再発する失敗・機械判定できる規約を特定する。
-2. **言語ネイティブ Linter / コンパイラ / テストランナー設定**を第一選択にする。
+2. **言語ネイティブ Linter / コンパイラ / テストランナー設定**を第一選択にする（ルールを追加・変更した場合も、意図的違反フィクスチャを失敗させる**負の回帰テスト 1〜2 件**を併設し、設定上書きによるサイレント無効化を防ぐ）。
 3. ネイティブ機構で見ない層（テンプレート・CSSトークン・認可ラッパー・コード系マイグレーション・Write所有権等）のみ `scripts/project-checks/<name>.mjs` を追加し、サイレントな壊れを防ぐ**最小単体テスト（1〜2件）**を併設して `harness.config.json` の `customChecks` へ登録する。
 4. 機械化できた項目を `.ai-rules/20-project-mutable.md` から削除（卒業）し、`node scripts/sync-ai-rules.mjs` を実行する。
 5. 繰り返し発生する専門ワークフローは **Project Skill**（`.agents/skills/<name>/SKILL.md`）へ、移行期間中だけの手順は卒業条件付きの **Temporary Skill** へ切り出す（総数目安: 5〜10個以内）。

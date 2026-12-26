@@ -74,12 +74,15 @@ test("config validation: rejects unknown keys and wrong types fail-closed", () =
       ...baseConfig({
         boundary: {
           sliceDir: "src/features",
+          sliceDirs: "not-an-array",
           unknownBoundaryKey: true,
         },
       }),
       fitness: {
         enabled: true,
         maxSharedRatio: 1.5,
+        extraDirs: "not-an-array",
+        failureRecoveryPasses: 0,
         unknownFitnessKey: true,
       },
       telemetry: {
@@ -93,8 +96,11 @@ test("config validation: rejects unknown keys and wrong types fail-closed", () =
     const res = runNode(CHECK_HARNESS, dir, ["--only=sdd"]);
     assert.equal(res.status, 1);
     assert.match(res.stderr, /未知のキー 'unknownTopKey'/);
+    assert.match(res.stderr, /'boundary\.sliceDirs'/);
     assert.match(res.stderr, /'boundary' に未知のキー 'unknownBoundaryKey'/);
     assert.match(res.stderr, /'fitness\.maxSharedRatio'/);
+    assert.match(res.stderr, /'fitness\.extraDirs'/);
+    assert.match(res.stderr, /'fitness\.failureRecoveryPasses'/);
     assert.match(res.stderr, /'fitness' に未知のキー 'unknownFitnessKey'/);
     assert.match(res.stderr, /'telemetry\.enabled'/);
     assert.match(res.stderr, /'telemetry' に未知のキー 'unknownTelemetryKey'/);
@@ -465,12 +471,15 @@ test("pre-commit: blocks Core Rules edits/renames while allowing Project Config 
     fs.chmodSync(hookDst, 0o755);
     assert.equal(runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir).status, 0);
 
-    const git = (gitArgs, envExtra = {}) =>
-      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+    const git = (gitArgs, envExtra = {}) => {
+      const env = { ...process.env, PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`, ...envExtra };
+      if (!("HARNESS_ROOT" in envExtra)) delete env.HARNESS_ROOT;
+      return spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
         cwd: dir,
         encoding: "utf8",
-        env: { ...process.env, PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ""}`, ...envExtra },
+        env,
       });
+    };
 
     assert.equal(git(["init", "-b", "main"]).status, 0);
     assert.equal(git(["config", "core.hooksPath", ".githooks"]).status, 0);
@@ -865,6 +874,217 @@ test("telemetry & review-surface: records metrics JSONL with trimming, skips dry
     assert.equal(lines[2].tool, "verify-task");
     assert.equal(lines[2].escalated, true);
     assert.deepEqual(lines[2].fullReasons, ["docs/PRODUCT_SPEC.md"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("HARNESS_ROOT isolation & double-telemetry suppression in verify-task and verify-full", () => {
+  const dir = createWorkspace({
+    "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
+    "src/features/tasks/SPEC.md": "# tasks\n",
+    "src/features/tasks/tasks.ts": "export const ok = true;\n",
+    "src/features/tasks/tasks.test.ts": "// unit\n",
+    "src/features/tasks/tasks.e2e.ts": "// e2e\n",
+    "harness.config.json": JSON.stringify(
+      baseConfig({
+        verify: {
+          fullTriggerPaths: [],
+          task: [
+            {
+              name: "env-check",
+              cmd: `${process.execPath} -e "if (process.env.HARNESS_ROOT) { console.error('LEAK:' + process.env.HARNESS_ROOT); process.exit(1); }"`,
+            },
+            { name: "harness", cmd: `${process.execPath} "${CHECK_HARNESS}" --only=sdd` },
+          ],
+          full: [
+            {
+              name: "env-check",
+              cmd: `${process.execPath} -e "if (process.env.HARNESS_ROOT) { console.error('LEAK:' + process.env.HARNESS_ROOT); process.exit(1); }"`,
+            },
+            { name: "harness", cmd: `${process.execPath} "${CHECK_HARNESS}" --only=sdd` },
+          ],
+        },
+      })
+    ),
+  });
+  try {
+    const taskRes = runNode(VERIFY_TASK, dir, ["tasks"]);
+    assert.equal(taskRes.status, 0, taskRes.stderr);
+
+    const fullRes = runNode(VERIFY_FULL, dir);
+    assert.equal(fullRes.status, 0, fullRes.stderr);
+
+    const metricsPath = path.join(dir, ".harness/metrics.jsonl");
+    const lines = fs.readFileSync(metricsPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(
+      lines.map((e) => e.tool),
+      ["verify-task", "verify-full"],
+      "nested check-harness calls inside verify-* must not double-log telemetry"
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("allow stage: scans source files across languages, ignores normal comments/md/sql, fails short reasons, updates allowCount", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify({
+      ...baseConfig(),
+      fitness: { enabled: true, extraDirs: ["src/server"] },
+    }),
+    "docs/PRODUCT_SPEC.md": "# Product\n",
+    "src/features/tasks/SPEC.md": "# harness-allow: markdown must be ignored\n",
+    "src/features/tasks/tasks.ts": [
+      "// Note: avoid harness-allow in docs",
+      'const url = "https://harness-allow:foo";',
+      "export const stub = 1; // harness-allow: 外部決済APIの境界スタブ",
+    ].join("\n"),
+    "src/shared/helper.py": "# harness-allow: legacy api fallback\n",
+    "src/app/theme.css": "/* harness-allow: token override */\n",
+    "src/server/db.sql": "-- harness-allow: sql handled by migration-safety\n",
+  });
+  try {
+    const passRes = runNode(CHECK_HARNESS, dir, ["--only=allow"]);
+    assert.equal(passRes.status, 0, passRes.stderr);
+    assert.match(passRes.stdout, /\[INFO\] harness-allow 検出 \(3件\)/);
+    assert.match(passRes.stdout, /src\/features\/tasks\/tasks\.ts:3 - 外部決済APIの境界スタブ/);
+    assert.match(passRes.stdout, /src\/shared\/helper\.py:1 - legacy api fallback/);
+    assert.match(passRes.stdout, /src\/app\/theme\.css:1 - token override/);
+
+    const metrics = fs
+      .readFileSync(path.join(dir, ".harness/metrics.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    assert.equal(metrics[metrics.length - 1].allowCount, 3);
+
+    // Short / empty reason must fail-closed
+    fs.writeFileSync(path.join(dir, "src/server/short.ts"), "export const x = 1; // harness-allow: ok\n", "utf8");
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=allow"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /src\/server\/short\.ts:1: harness-allow の理由が不足しています/);
+
+    fs.writeFileSync(path.join(dir, "src/server/short.ts"), "export const x = 1; // harness-allow\n", "utf8");
+    const emptyRes = runNode(CHECK_HARNESS, dir, ["--only=allow"]);
+    assert.equal(emptyRes.status, 1);
+    assert.match(emptyRes.stderr, /src\/server\/short\.ts:1: harness-allow の理由が不足しています/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fitness recovery decay, appDir/extraDirs line checks (without skewing sharedRatio), and multi boundary.sliceDirs", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify({
+      ...baseConfig({
+        boundary: {
+          sliceDir: null,
+          sliceDirs: ["apps/web/features", "apps/admin/features"],
+          publicApiFiles: ["index.ts"],
+          sharedDir: "src/shared",
+          sharedUiDir: "src/shared/ui",
+          sharedDomainDir: "src/shared/domain",
+          appDir: "src/app",
+        },
+        sdd: {
+          unitTestRegex: "\\.test\\.ts$",
+          e2eTestRegex: "\\.e2e\\.ts$",
+          e2eExemptSlices: ["apps/admin/features/audit"],
+        },
+      }),
+      trace: { enabled: true },
+      fitness: {
+        enabled: true,
+        maxFileLines: 10,
+        maxSharedRatio: 0.45,
+        extraDirs: ["src/server"],
+        repeatedFailureThreshold: 3,
+        failureRecoveryPasses: 2,
+        maxCoChangeSlices: 2,
+      },
+      telemetry: { enabled: false },
+    }),
+    "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
+    "apps/web/features/tasks/SPEC.md": "# Tasks\n- [ ] AC-01: ok\n",
+    "apps/web/features/tasks/index.ts": "export const tasks = true;\n",
+    "apps/web/features/tasks/tasks.test.ts": "// AC-01\n",
+    "apps/web/features/tasks/tasks.e2e.ts": "// e2e\n",
+    "apps/admin/features/audit/SPEC.md": "# Audit\n- [ ] AC-01: ok\n",
+    "apps/admin/features/audit/index.ts": "export const audit = true;\n",
+    "apps/admin/features/audit/audit.test.ts": "// AC-01\n",
+    "apps/admin/features/users/SPEC.md": "# Users\n- [ ] AC-01: ok\n",
+    "apps/admin/features/users/users.test.ts": "// AC-01\n",
+    "apps/admin/features/users/users.e2e.ts": "// e2e\n",
+    "src/shared/a.ts": "export const a = 1;\n",
+    "src/shared/b.ts": "export const b = 2;\n",
+    "src/app/router.ts": Array.from({ length: 12 }, (_, i) => `export const r${i} = ${i};`).join("\n"),
+    "src/server/entry.ts": Array.from({ length: 12 }, (_, i) => `export const s${i} = ${i};`).join("\n"),
+  });
+  try {
+    // 1. sdd and trace support multi sliceDirs + relDir e2eExemptSlices
+    const sddTraceRes = runNode(CHECK_HARNESS, dir, ["--only=sdd,trace"]);
+    assert.equal(sddTraceRes.status, 0, sddTraceRes.stderr);
+
+    // 2. Git co-change across multiple sliceDirs triggers hotspot warning
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    for (let i = 1; i <= 3; i++) {
+      fs.appendFileSync(path.join(dir, "apps/web/features/tasks/index.ts"), `// c${i}\n`, "utf8");
+      fs.appendFileSync(path.join(dir, "apps/admin/features/audit/index.ts"), `// c${i}\n`, "utf8");
+      assert.equal(git(["add", "-A"]).status, 0);
+      assert.equal(git(["commit", "-m", `multi ${i}`]).status, 0);
+    }
+
+    // 3. Recovery decay: 3 failures + 1 pass -> still warns!
+    const metricsFile = path.join(dir, ".harness/metrics.jsonl");
+    fs.mkdirSync(path.dirname(metricsFile), { recursive: true });
+    const baseMetrics = [
+      { tool: "verify-full", ok: false, failedStep: "e2e" },
+      { tool: "verify-full", ok: false, failedStep: "e2e" },
+      { tool: "verify-full", ok: false, failedStep: "e2e" },
+      { tool: "verify-full", ok: true, steps: [{ name: "e2e", ok: true }] },
+      { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
+      { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
+      { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
+      { tool: "check-harness", ok: true, stages: ["sdd"], failedStages: [] },
+    ];
+    fs.writeFileSync(metricsFile, baseMetrics.map((m) => JSON.stringify(m)).join("\n") + "\n", "utf8");
+
+    const warn1 = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(warn1.status, 0, warn1.stderr);
+    assert.match(warn1.stdout, /src\/app\/router\.ts \(12行\)/);
+    assert.match(warn1.stdout, /src\/server\/entry\.ts \(12行\)/);
+    // sharedRatio = 2 / (2 + 8) = 20% (appDir & extraDirs excluded) -> NO shared ratio warning
+    assert.doesNotMatch(warn1.stdout, /共有領域のファイル比率が高くなっています/);
+    assert.match(warn1.stdout, /verify-full:e2e\(3回\)/);
+    assert.match(warn1.stdout, /check-harness:sdd\(3回\)/);
+    assert.match(warn1.stdout, /ホットスポット/);
+
+    // 4. Adding a 2nd consecutive pass clears both repeated-failure warnings
+    const recoveredMetrics = [
+      ...baseMetrics,
+      { tool: "verify-full", ok: true, steps: [{ name: "e2e", ok: true }] },
+      { tool: "check-harness", ok: true, stages: ["sdd"], failedStages: [] },
+    ];
+    fs.writeFileSync(metricsFile, recoveredMetrics.map((m) => JSON.stringify(m)).join("\n") + "\n", "utf8");
+    const warn2 = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(warn2.status, 0, warn2.stderr);
+    assert.doesNotMatch(warn2.stdout, /同一の失敗が繰り返されています/);
+
+    // 5. verify-task --changed & Review Surface recognize multi sliceDirs
+    fs.appendFileSync(path.join(dir, "apps/admin/features/audit/index.ts"), "// api\n", "utf8");
+    fs.appendFileSync(path.join(dir, "apps/web/features/tasks/tasks.test.ts"), "// drift\n", "utf8");
+    const vtRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(vtRes.status, 0, vtRes.stderr);
+    assert.match(vtRes.stdout, /公開契約・DB変更 \(1\): apps\/admin\/features\/audit\/index\.ts/);
+    assert.match(vtRes.stdout, /仕様未変更の既存テスト変更 \(1\): \[要確認\] apps\/web\/features\/tasks\/tasks\.test\.ts/);
+    assert.match(vtRes.stdout, /unit:audit/);
+    assert.match(vtRes.stdout, /unit:tasks/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

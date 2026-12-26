@@ -21,7 +21,7 @@
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
   - ディレクトリ・境界・設計方針・言語ネイティブ強制機構（スライス配置先、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ。境界分離や静的品質は正規表現スクリプトを増やさず**採用言語のネイティブ機構・Linter**を第一選択とする。実装スタイルは特段の指定がなければ、振る舞いを持たない型付きプレーンデータ＋純粋関数・不変更新、外部境界でのスキーマ検証、単一の更新入口への集約を推奨デフォルトとする）
   - 認可・テナント境界ガード（単一ユーザー／認証なしアプリでは `該当なし`。RBAC・認証必須・マルチテナントの業務アプリでは「サーバー入口での認可/テナントコンテキスト強制ラッパー」と、未適用ハンドラや `tenantId` 条件漏れを機械検知する言語ネイティブ検査または `scripts/project-checks/*`〔`customChecks`〕を初期構築対象に含める）
-  - Web標準・デザイン・UIガードレール（`DESIGN.md` のデザイン方針〔特段の指定がなければアプリの性格に合う方向性を1案提案して確定。ユーザーが既存の `DESIGN.md` リファレンスを指定・配置した場合は構造とリズムを活かしつつブランド模倣にならないよう色・文言を自アプリ向けに調整して採用〕、Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance` の実装前 `search`/`retrieve` 参照を主とし、CLI の `legacy-scan`（スクリプト例: `audit:modern-web`）は CSS/JS 補助監査。オフライン環境ではキャッシュ優先・CI 実行を検討し、閉域・不要時は `該当なし` / `null`〕、可視コントロールの生HTML要素禁止・トークン強制 Linter または `project-checks`〔`<input type="hidden">` 等の非可視要素は除外〕、外部アセット／CDN 許可ポリシー〔本番CSP・サプライチェーン方針に合わせ「外部CDN禁止・ローカル同梱のみ」等を明記〕）
+  - Web標準・デザイン・UIガードレール（`DESIGN.md` のデザイン方針〔UIを持つアプリで特段の指定がない場合は、`https://github.com/voltagent/awesome-design-md` からアプリの性格に合う具体的なリファレンス候補（1〜2案）を提案して合意し、構造・余白リズム・階層・Do/Don't の具体度をベースにブランド模倣を避けて自アプリ向けの色・文言へ調整して採用する（オフライン環境のみ同等具体度と明示的 Anti-pattern で直接作成）。ユーザーが既存の `DESIGN.md` を指定・配置済みの場合は同様に自アプリ向け調整のみで採用〕、Baseline ターゲット〔許容値: `widely` / `newly` / `limited` / 4桁年号 `YYYY`〕、Web標準ガイド／監査ツール〔推奨デフォルト: `modern-web-guidance` の実装前 `search`/`retrieve` 参照を主とし、CLI の `legacy-scan`（スクリプト例: `audit:modern-web`）は CSS/JS 補助監査。オフライン環境ではキャッシュ優先・CI 実行を検討し、閉域・不要時は `該当なし` / `null`〕、可視コントロールの生HTML要素禁止・トークン強制 Linter または `project-checks`〔`<input type="hidden">` 等の非可視要素は除外〕、外部アセット／CDN 許可ポリシー〔本番CSP・サプライチェーン方針に合わせ「外部CDN禁止・ローカル同梱のみ」等を明記〕）
   - テスト・E2E構成（単体/実DB結合・実ブラウザE2Eツール、採用スタックのテスト命名に合わせる `sdd.unitTestRegex` / `sdd.e2eTestRegex`〔テストを実装と別ルートへ分離するエコシステムでは任意の `sdd.unitTestDir` / `sdd.e2eTestDir`（例: `"test/features"`）も指定可〕、テスト衛生〔`.only`/`.skip`/固定待機禁止はテストランナー設定や Linter で強制〕、E2E共通監視ヘルパー、`sdd.e2eExemptSlices`、仕様⇔テストID双方向トレース `trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨、軽量小規模では `false`〕、テスト用DB分離／並列度）
   - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む。重いビルドを伴う構成では E2E の前に独立した `build` ステップを置いて二重ビルドを避ける。クロスプラットフォーム互換性のため `FOO=1 cmd` 等の POSIX 固有構文は避ける〕、および `verify:full` 昇格と Review Surface へ連動させる `verify.fullTriggerPaths`〔**依存マニフェスト・lockfile・主要設定ファイル・コード系マイグレーション（ORM等）を必ず登録**。ファイルまたはディレクトリの前方一致パス指定・glob非対応〕）
   - CI設定・エージェント入口（Nodeバージョン・対象言語ツールチェーン、マニフェスト、インストール・E2Eブラウザ導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` を自動読み込みしないエージェント使用時の入口ファイル〔例: `CLAUDE.md`〕要否）
@@ -34,7 +34,7 @@
 2. **`harness.config.json`:** `"_initRequired": true` を削除し、全 `{{...}}` を確定値へ置換する（`boundary`・`sdd.unitTestRegex`・`sdd.e2eTestRegex`・`sdd.e2eExemptSlices`・`verify.fullTriggerPaths`・`verify.task`・`verify.full` を含む。不要ステップは `null`）。
 3. **`.github/workflows/ci.yml`:** `# INIT_REQUIRED` を削除し、全 `{{...}}` を確定値へ置換する。
 4. **`docs/PRODUCT_SPEC.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` をアプリ概要で埋める（技術規約は書かない）。
-5. **`DESIGN.md`:** まだ `<!-- INIT_REQUIRED -->` が残っている場合は全 `{{...}}` を確定したデザイン方針（7セクション：トーン・カラー役割・タイポ＆余白・奥行き・主要コンポーネント・レスポンシブ・Do/Don't）で埋める（ユーザーが持ち込んだ `DESIGN.md` が既にある場合は上書き破壊せず自アプリ向け調整のみ行い、UIを持たない純粋APIアプリ時は「UIなし・対象外」と明記）。
+5. **`DESIGN.md`:** まだ `<!-- INIT_REQUIRED -->` が残っている場合は全 `{{...}}` を確定したデザイン方針（ステップ1で `https://github.com/voltagent/awesome-design-md` から合意したリファレンス等を反映した7セクション：トーン・カラー役割・タイポ＆余白・奥行き・主要コンポーネント・レスポンシブ・Do/Don't）で埋める（ユーザーが持ち込んだ `DESIGN.md` が既にある場合は上書き破壊せず自アプリ向け調整のみ行い、UIを持たない純粋APIアプリ時は「UIなし・対象外」と明記）。
 6. **`README.md`:** まだ `<!-- INIT_REQUIRED -->` が残っている場合のみ、テンプレート案内を削除して開発対象アプリ向けの説明書初版（アプリ概要・技術スタック・起動/検証コマンド）へ書き換える（ローカル絶対パス `file://` 等は書かない）。
 
 続けて基盤初期化を順に実行する：
@@ -52,14 +52,14 @@ Project Configuration はロックされていないため、人間から「設�
 2. **標準スクリプトと単一ランナー登録:** `package.json`（または Makefile / タスクランナー）へ `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`（`node scripts/verify-task.mjs`）, `verify:full`（`node scripts/verify-full.mjs`）, `test:e2e`, `test:e2e:smoke`（および Web 標準監査有効時は `audit:modern-web` 等）を登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる（多重ネスト回避）。
 3. **UIガードレール・現場拡張チェック・高速結合テスト基盤:**
    - 可視の基礎インタラクティブ要素（`<input type="hidden">` 等の非可視配線要素は除く）の生HTML直書き禁止とデザイントークン強制ルールを設定する。
-   - コンパイラ／標準 Linter が見ない層（テンプレート・CSSトークン・認可ラッパー等）に `scripts/project-checks/*` を作成して `harness.config.json` の `customChecks` へ登録する場合は、**サイレントな壊れを防ぐため最小の単体テスト（1〜2件）を併設する**。なおコード系 ORM マイグレーションを採用する場合は、コアの `migration-safety`（`.sql` 専用）がスキップされるため、言語ネイティブ機構または `scripts/project-checks/*` で破壊的操作を Fail-Closed 検知する。
+   - コンパイラ／標準 Linter が見ない層（テンプレート・CSSトークン・認可ラッパー等）に `scripts/project-checks/*` を作成して `harness.config.json` の `customChecks` へ登録する場合は、**サイレントな壊れを防ぐため最小の単体テスト（1〜2件）を併設する**。同様に、境界分離・認可・テスト衛生を委譲したネイティブ Linter 設定にも、意図的な違反フィクスチャを失敗させる**負の回帰テスト（1〜2件）**を併設する。なおコード系 ORM マイグレーションを採用する場合は、コアの `migration-safety`（`.sql` 専用）がスキップされるため、言語ネイティブ機構または `scripts/project-checks/*` で破壊的操作を Fail-Closed 検知する。
    - DB・API・認証を持つアプリでは、内部モックなしで数十秒以内に決定的実行できる実DB結合テスト共通基盤（インメモリDB／テスト用DB分離・外部API境界のみのスタブ方針）を用意する。
 4. **E2E共通基盤と初期スモークE2E:** 選定スタックに適した軽量ヘルパーと実行設定を用意し、以下要件を満たす。
    - **エラー監視・実行時アクセシビリティ監査:** 未処理例外・意図しないコンソールエラー・5xx 応答を失敗検知（異常系検証の 4xx ログのみ明示除外可）しつつ、`@axe-core/playwright` 等による実行時アクセシビリティ監査（critical / serious 0件）を共通ヘルパーに組み込む。
    - **状態独立と並列耐性:** テスト間で状態（DB・クライアントストレージ等）を独立させる。SQLite 等の単一ファイル DB を共有する構成では、件数アサーション等の並列競合を防ぐため **初期設定を `workers: 1` とするかテストごとの DB 分離**を徹底する。
    - **開発環境との非干渉:** 開発サーバと衝突せず再現性高く配信できる実行環境（ビルド済み配信や別ポート等）を設定し、起動待機には `GET /healthz` を利用する。テストDB初期化・シード・専用ポート・非同期ジョブのインライン化等をまとめた起動ラッパー（例: `bin/e2e-server` / `scripts/start-e2e-server.mjs`）を 1 ファイル置くとクロスプラットフォームで安定する。
-   - **初期スモークE2E:** アプリシェル（主要ランドマーク・可視コントロール操作・Desktop/Mobile 横はみ出し・`@axe-core/playwright` 監査）に加え、基礎セキュリティヘッダ（`X-Content-Type-Options: nosniff`・`X-Frame-Options` または CSP `frame-ancestors`、認証あり時は Cookie の `HttpOnly` / `SameSite`）を検証する。
-5. **最終同期と初回検証:** `README.md` の起動・検証コマンドを実コマンドへ同期する。立ち上げ中に踏んだ再現性ある罠があれば `.ai-rules/20-project-mutable.md` へ記録して `node scripts/sync-ai-rules.mjs` を実行する。初回は先に `harness → static → unit` を通して切り分けてから、最後に `node scripts/verify-full.mjs` の全通過を確認する。
+   - **初期スモークE2E:** アプリシェル（主要ランドマーク・可視コントロール操作・Desktop/Mobile 横はみ出し・`@axe-core/playwright` 監査）に加え、基礎セキュリティヘッダ（`X-Content-Type-Options: nosniff`・`X-Frame-Options` または CSP `frame-ancestors`、認証あり時は Cookie の `HttpOnly` / `SameSite`）を検証する。UIを持つアプリでは、主要画面の Desktop/Mobile スクショを固定パスへ出力する補助コマンド（例: `e2e:screenshots`）を用意しておくと Second Round / `independent-evaluate` の再現性が上がる。
+5. **最終同期と初回検証:** `README.md` の起動・検証コマンドを実コマンドへ同期する。立ち上げ中に踏んだ再現性ある罠があれば `.ai-rules/20-project-mutable.md` へ記録して `node scripts/sync-ai-rules.mjs` を実行する。初回は先に `harness → static → unit` を通して切り分けてから、`node scripts/verify-full.mjs` の全通過を確認する。あわせて**テスト用環境変数なしで `README.md` の起動手順どおり素起動し、`/healthz`＋トップ/ログイン画面まで到達できること（Fresh Boot Smoke）**を確認する。
 
 ---
 

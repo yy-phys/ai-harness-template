@@ -98,11 +98,16 @@ for (let i = 0; i < steps.length; i++) {
 
   console.log(`\n[RUN] [${name}] ${cmdText}`);
   const started = Date.now();
+  const stepEnv = { ...process.env };
+  delete stepEnv.HARNESS_ROOT;
+  if (/\bcheck-harness\.mjs\b/.test(cmdText)) {
+    stepEnv.HARNESS_NO_TELEMETRY = "1";
+  }
   const res = spawnSync(cmdText, {
     cwd: ROOT,
     shell: true,
     stdio: "inherit",
-    env: { ...process.env, HARNESS_ROOT: ROOT },
+    env: stepEnv,
   });
   const secNum = Number(((Date.now() - started) / 1000).toFixed(2));
   const sec = secNum.toFixed(1);

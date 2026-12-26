@@ -42,6 +42,6 @@ git push -u origin main
 
 ## テンプレート保守・詳細ドキュメント
 - 動作前提: Node.js 20+ および POSIX シェル環境（macOS / Linux / WSL / Git Bash）
-- 構成特徴: Goal + Check 型の薄い `AGENTS.md`・6ステージ抽象ハーネス（`fitness` 含む）・`.harness/metrics.jsonl` 生テレメトリ・`.agents/skills/`（Core Skills 3本：`architecture-evolution` / `harness-evolution` / `independent-evaluate`）
+- 構成特徴: Goal + Check 型の薄い `AGENTS.md`・7ステージ抽象ハーネス（`allow`・`fitness` 含む）・`.harness/metrics.jsonl` 生テレメトリ・`.agents/skills/`（Core Skills 3本：`architecture-evolution` / `harness-evolution` / `independent-evaluate`）
 - 設計思想・ファイル構成・ハーネス仕様・保守手順: [docs/TEMPLATE_GUIDE.md](docs/TEMPLATE_GUIDE.md)
 - ハーネス自己テスト実行: `node --test scripts/check-harness.test.mjs`

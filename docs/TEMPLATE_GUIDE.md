@@ -41,7 +41,7 @@
 | `harness.config.json` | 境界ディレクトリ・SDD・`trace`・`migrationSafety`・`fitness`・`telemetry`・`customChecks`・`verify` 定義 | **Project Config**（合意・強化） | 構成変更・段階拡張時に更新 |
 | `.harness/metrics.jsonl` | 検証所要時間・昇格理由・失敗ステージ/ステップの生テレメトリ（`.gitignore` 対象） | ローカル自動生成 | 自動追記・自動トリム |
 | `scripts/project-checks/*` | コンパイラ／Linter が見ない層向けの現場固有チェック（`customChecks` から実行、最小テスト併設推奨） | **Project Config**（強化方向は自律追加可） | 開発の中で継続的に追加・洗練 |
-| `scripts/check-harness.mjs` | 6ステージ抽象ハーネス（設定キーFail-Closed検証＋`rules`/`sdd`/`trace`/`migration-safety`/`fitness`/`custom`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `scripts/check-harness.mjs` | 7ステージ抽象ハーネス（設定キーFail-Closed検証＋`rules`/`sdd`/`trace`/`migration-safety`/`allow`/`fitness`/`custom`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/check-harness.test.mjs` | ハーネス・同期・検証ランナーのゼロ依存自己テスト（`node --test`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/sync-ai-rules.mjs` | `.ai-rules/` → `AGENTS.md` 同期＆未初期化・プレースホルダ検知 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/verify-task.mjs` | `harness.config.json` の `verify.task` を単一Nodeプロセスで直列実行（`<slice>` / `--changed` / `--review-surface` 対応） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
@@ -53,26 +53,27 @@
 
 ---
 
-## 3. ハーネスの責務境界（6ステージ抽象コア）
+## 3. ハーネスの責務境界（7ステージ抽象コア）
 
 ### 機械検証する項目（`scripts/check-harness.mjs`）
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
-2. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在・E2Eテスト存在（`unitTestRegex` / `e2eTestRegex` は設定駆動。テストを別ルートへ分離するエコシステムでは `sdd.unitTestDir` / `sdd.e2eTestDir` で `<dir>/<slice>` のミラー配置も探索可、`e2eExemptSlices` でUIなしスライスのみ除外可）
+2. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在・E2Eテスト存在（`boundary.sliceDir` および複数ルートの `boundary.sliceDirs` 対応、`unitTestRegex` / `e2eTestRegex` は設定駆動。テストを別ルートへ分離するエコシステムでは `sdd.unitTestDir` / `sdd.e2eTestDir` で `<dir>/<slice>` のミラー配置も探索可、`e2eExemptSlices` でUIなしスライスのみ除外可）
 3. **`trace`（`trace: true` または `trace.enabled: true` 時のみ実行）:** 各スライス `SPEC.md` の受け入れ基準（`AC-01`...）とスライス内（および `sdd.unitTestDir` / `sdd.e2eTestDir` 配下）テストファイルに出現する ID の純粋な 1対1 双方向突合（言語構文分岐なし。スキップ禁止はテストランナー／Linter で強制）
 4. **`migration-safety`:** マイグレーションSQL（`migrations/` 等、未作成時は `[SKIP]`）における破壊的DDL（`DROP TABLE`・`DROP COLUMN`・`TRUNCATE`）および後方互換性のない `ALTER TABLE ... ADD COLUMN ... NOT NULL`（`DEFAULT` 未指定）を Fail-Closed でブロック（人間承認済み例外のみ `-- harness-allow: <5文字以上の理由>` で許可）。コード系 ORM マイグレーション採用時は、言語ネイティブ機構または `scripts/project-checks/*` で補完する。
-5. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** 言語非依存の構造健全性・進化トリガーを計測する。対象はスライス数・スライス内ファイル数・単一ファイル行数・共有領域比率（絶対パス重複排除）・`.harness/metrics.jsonl`（検証遅延・`verify:full` 昇格率・同一失敗の反復）・Git 直近コミットの複数スライス同時変更ホットスポット・`.ai-rules/20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）。
-6. **`custom`（現場拡張 Fail-Closed スロット）:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。テンプレート・CSSトークン・認可ラッパー等の固有チェックを最小の単体テスト付きで運用する。
+5. **`allow`:** 全ソース（スライス・共有領域・`appDir`・テストディレクトリ・`fitness.extraDirs`、`.sql` と非ソース拡張子は除外）のコメント形式 `harness-allow` を言語非依存で走査し、理由5文字未満をブロック・有効例外を一覧表示して `.harness/metrics.jsonl` の `allowCount` へ反映する。
+6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** 言語非依存の構造健全性・進化トリガーを計測する。対象はスライス数・スライス内ファイル数・単一ファイル行数（`appDir` と `fitness.extraDirs` を含むが共有比率には混ぜない）・共有領域比率（絶対パス重複排除）・`.harness/metrics.jsonl`（検証遅延・`verify:full` 昇格率・ツール別窓＋連続PASS回復減衰〔既定 `failureRecoveryPasses: 2`〕付き同一失敗反復）・Git 直近コミットの複数スライス同時変更ホットスポット・`.ai-rules/20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）。
+7. **`custom`（現場拡張 Fail-Closed スロット）:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。テンプレート・CSSトークン・認可ラッパー等の固有チェックや、境界分離・認可・テスト衛生を委譲したネイティブ Linter ルールには、サイレント劣化を防ぐ**負の回帰テスト（1〜2件）**を併設する。
 
 ### 生データ観測・自律昇格・定期剪定の進化サイクル
-1. **生テレメトリの自動蓄積:** `check-harness.mjs` / `verify-task.mjs` / `verify-full.mjs` の実行結果・所要時間・昇格理由・失敗ステップを `.harness/metrics.jsonl` へ自動記録する（`telemetry: false` または `HARNESS_NO_TELEMETRY=1` で無効化可）。
+1. **生テレメトリの自動蓄積:** `check-harness.mjs` / `verify-task.mjs` / `verify-full.mjs` の実行結果・所要時間・昇格理由・失敗ステップ・`allowCount` を `.harness/metrics.jsonl` へ自動記録する（`verify-*` から呼び出される `check-harness.mjs` は二重計上防止のため `HARNESS_NO_TELEMETRY=1` を自動付与。手動でも無効化可）。
 2. **初回遭遇の罠・回避策:** AI が `.ai-rules/20-project-mutable.md` へ1〜3行で記録する。
-3. **自律昇格（強化）と定期剪定（Pruning）:** 再発する失敗は言語ネイティブ Linter や `scripts/project-checks/*`（`customChecks`）へ昇格させてメモを卒業削除する。あわせてモデル進化や構成変化で不要になったメモ・Temporary Skill・不要 `harness-allow` を `.agents/skills/harness-evolution/SKILL.md` に従って剪定する（既存ガードの削除・緩和は人間承認が必要）。
+3. **自律昇格（強化）と定期剪定（Pruning）:** 再発する失敗は言語ネイティブ Linter（負の回帰テスト付き）や `scripts/project-checks/*`（`customChecks`）へ昇格させてメモを卒業削除する。あわせてモデル進化や構成変化で不要になったメモ・Temporary Skill・不要 `harness-allow` を `.agents/skills/harness-evolution/SKILL.md` に従って剪定する（既存ガードの削除・緩和は人間承認が必要）。
 
 ---
 
 ## 4. 検証ランナー（`verify:task` / `verify:full`）の仕組み
 
-パッケージマネージャの多重ネストによるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。重いビルドを伴う構成では `e2e-slice` / `e2e-smoke` の前に独立した `build` ステップを置くと二重ビルドを避けられます。序盤（〜5スライス前後）は `verify:full` 自体が高速なため全件検証中心で安全に回し、スライス数が増えてから `verify:task <slice>` / `--changed` による差分検証ループが真価を発揮します。言語・FW 固有の依存マニフェスト・lockfile・主要設定ファイル・コード系マイグレーションは `verify.fullTriggerPaths` に登録しておくと、`verify:full` 昇格と `Review Surface` の両方に自動連動します。中規模時にナビ追加等で共有レイアウト編集による `verify:full` 昇格が頻発する場合は、ナビ項目を設定配列／レジストリ駆動にすると高速ループを維持しやすくなります。また `modern-web-guidance` の `legacy-scan` を `verify:full` へ組み込む場合は、オフライン環境で止まらないようキャッシュ優先・CI 実行を検討してください（実装前の `search` / `retrieve` 参照を主とし、`legacy-scan` は CSS/JS 補助監査と位置づけます）。各ステップは Node.js の `shell: true`（Windows では `cmd.exe`）経由で実行されるため、クロスプラットフォーム互換性を保つ場合は `NODE_ENV=test ...` 等の POSIX 固有構文を避けてください。
+パッケージマネージャの多重ネストによるメモリ圧迫を避けるため、`harness.config.json` の `verify` 定義を単一 Node プロセスから直列・Fail-Fast 実行します。日常タスクの完了検証は **`verify:task --changed` を標準の唯一の入口**とします（共有領域・認証・DB・設定等の全体対象変更は自動で `verify:full` へ昇格するため、AI が手動で選び分ける必要がなく昇格率テレメトリも自然に蓄積されます）。重いビルドを伴う構成では `e2e-slice` / `e2e-smoke` の前に独立した `build` ステップを置くと二重ビルドを避けられます。言語・FW 固有の依存マニフェスト・lockfile・主要設定ファイル・コード系マイグレーションは `verify.fullTriggerPaths` に登録しておくと、`verify:full` 昇格と `Review Surface` の両方に自動連動します。初回構築や起動・認証・DB・環境変数変更時は、テスト用環境変数なしの素起動確認（Fresh Boot Smoke）も実施してください。初期 `DESIGN.md` は `https://github.com/voltagent/awesome-design-md` から具体リファレンス候補を提案して策定する運用を標準とします。中規模時にナビ追加等で共有レイアウト編集による `verify:full` 昇格が頻発する場合は、ナビ項目を設定配列／レジストリ駆動にすると高速ループを維持しやすくなります。また `modern-web-guidance` の `legacy-scan` を `verify:full` へ組み込む場合は、オフライン環境で止まらないようキャッシュ優先・CI 実行を検討してください（実装前の `search` / `retrieve` 参照を主とし、`legacy-scan` は CSS/JS 補助監査と位置づけます）。各ステップは Node.js の `shell: true`（Windows では `cmd.exe`）経由で実行されるため、クロスプラットフォーム互換性を保つ場合は `NODE_ENV=test ...` 等の POSIX 固有構文を避けてください。
 
 ```bash
 # 変更差分から自動判定（共有領域・認証・DBスキーマ/マイグレーション・.ai-rules・主要マニフェスト/設定・verify.fullTriggerPaths 変更時は自動で verify:full へ昇格）

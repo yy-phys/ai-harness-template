@@ -139,9 +139,26 @@ function getConfiguredTriggerPaths(config) {
 
 const matchesPathPrefix = (file, normPath) => file === normPath || file.startsWith(`${normPath}/`);
 
+function getConfiguredSliceDirs(config) {
+  const out = new Set();
+  const b = config.boundary ?? {};
+  if (isConfigured(b.sliceDir)) {
+    const norm = normalizeRelPath(b.sliceDir);
+    if (norm) out.add(norm);
+  }
+  if (Array.isArray(b.sliceDirs)) {
+    for (const rel of b.sliceDirs) {
+      if (!isConfigured(rel)) continue;
+      const norm = normalizeRelPath(rel);
+      if (norm) out.add(norm);
+    }
+  }
+  return [...out];
+}
+
 function getSliceRoots(config) {
   const roots = [];
-  for (const dir of [config.boundary?.sliceDir, config.sdd?.unitTestDir, config.sdd?.e2eTestDir]) {
+  for (const dir of [...getConfiguredSliceDirs(config), config.sdd?.unitTestDir, config.sdd?.e2eTestDir]) {
     if (isConfigured(dir)) {
       const norm = normalizeRelPath(dir);
       if (norm && !roots.includes(norm)) roots.push(norm);
@@ -152,8 +169,8 @@ function getSliceRoots(config) {
 
 function classifyChanges(changedFiles, config) {
   const b = config.boundary ?? {};
-  const sliceNorm = isConfigured(b.sliceDir) ? normalizeRelPath(b.sliceDir) : null;
-  const slicePrefix = sliceNorm ? `${sliceNorm}/` : null;
+  const sliceDirs = getConfiguredSliceDirs(config);
+  const slicePrefixes = sliceDirs.map((d) => `${d}/`);
   const sliceRootPrefixes = getSliceRoots(config).map((d) => `${d}/`);
   const fullTriggerDirs = [
     b.sharedDir,
@@ -193,15 +210,16 @@ function classifyChanges(changedFiles, config) {
       fullReasons.push(file);
     }
 
-    if (slicePrefix) {
+    if (slicePrefixes.length > 0) {
       for (const prefix of sliceRootPrefixes) {
         if (!file.startsWith(prefix)) continue;
         const seg = file.slice(prefix.length).split("/")[0];
         if (seg && !seg.startsWith(".") && !seg.startsWith("_")) {
-          const sliceAbs = path.join(ROOT, slicePrefix, seg);
-          if (fs.existsSync(sliceAbs) && fs.statSync(sliceAbs).isDirectory()) {
-            sliceSet.add(seg);
-          }
+          const existsInAny = slicePrefixes.some((sp) => {
+            const sliceAbs = path.join(ROOT, sp, seg);
+            return fs.existsSync(sliceAbs) && fs.statSync(sliceAbs).isDirectory();
+          });
+          if (existsInAny) sliceSet.add(seg);
         }
         break;
       }
@@ -223,8 +241,8 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
   const unitRe = new RegExp(sdd.unitTestRegex ?? "\\.(test|spec)\\.(ts|tsx|js|jsx)$");
   const e2eRe = new RegExp(sdd.e2eTestRegex ?? "\\.e2e\\.(ts|tsx|js|jsx)$");
   const productSpec = isConfigured(sdd.productSpecPath) ? normalizeRelPath(sdd.productSpecPath) : "docs/PRODUCT_SPEC.md";
-  const sliceNorm = isConfigured(b.sliceDir) ? normalizeRelPath(b.sliceDir) : null;
-  const slicePrefix = sliceNorm ? `${sliceNorm}/` : null;
+  const slicePrefixes = getConfiguredSliceDirs(config).map((d) => `${d}/`);
+  const sliceRootPrefixes = getSliceRoots(config).map((d) => `${d}/`);
   const rawApis = Array.isArray(b.publicApiFiles) ? b.publicApiFiles.filter(isConfigured) : [];
   const apiExact = new Set(rawApis.map((f) => f.replace(/^\/+|\/+$/g, "")));
   const configuredTriggers = getConfiguredTriggerPaths(config);
@@ -245,11 +263,13 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
       file === specName ||
       file.startsWith("docs/decisions/");
     const isSlicePublicApi =
-      Boolean(slicePrefix && file.startsWith(slicePrefix) && apiExact.size > 0) &&
-      (() => {
-        const rest = file.slice(slicePrefix.length).split("/");
+      slicePrefixes.length > 0 &&
+      apiExact.size > 0 &&
+      slicePrefixes.some((sp) => {
+        if (!file.startsWith(sp)) return false;
+        const rest = file.slice(sp.length).split("/");
         return rest.length === 2 && apiExact.has(rest[1]);
-      })();
+      });
     const isContractOrSchema = isSlicePublicApi || SQL_OR_MIGRATION_RE.test(file);
     const isSecOrCfg =
       AUTH_PATH_RE.test(file) ||
@@ -259,17 +279,16 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
       file.startsWith(".agents/skills/") ||
       file.startsWith(".github/") ||
       file.startsWith("scripts/");
-    const sliceRootPrefixes = getSliceRoots(config).map((d) => `${d}/`);
     const isExistingTestEdit =
       modifiedTracked.has(file) &&
       (unitRe.test(base) || e2eRe.test(base)) &&
       (() => {
         if (changedSet.has(productSpec)) return false;
-        if (slicePrefix) {
+        if (slicePrefixes.length > 0) {
           for (const prefix of sliceRootPrefixes) {
             if (!file.startsWith(prefix)) continue;
             const seg = file.slice(prefix.length).split("/")[0];
-            if (seg && changedSet.has(`${slicePrefix}${seg}/${specName}`)) return false;
+            if (seg && slicePrefixes.some((sp) => changedSet.has(`${sp}${seg}/${specName}`))) return false;
             break;
           }
         }
@@ -357,11 +376,16 @@ function executeCommand(name, cmd, stepResults) {
   }
   console.log(`\n[RUN] [${name}] ${cmd}`);
   const started = Date.now();
+  const stepEnv = { ...process.env };
+  delete stepEnv.HARNESS_ROOT;
+  if (/\bcheck-harness\.mjs\b/.test(cmd)) {
+    stepEnv.HARNESS_NO_TELEMETRY = "1";
+  }
   const res = spawnSync(cmd, {
     cwd: ROOT,
     shell: true,
     stdio: "inherit",
-    env: { ...process.env, HARNESS_ROOT: ROOT },
+    env: stepEnv,
   });
   const secNum = Number(((Date.now() - started) / 1000).toFixed(2));
   const sec = secNum.toFixed(1);
@@ -427,10 +451,12 @@ if (changedMode) {
     const localFull = path.join(ROOT, "scripts/verify-full.mjs");
     const fullScript = fs.existsSync(localFull) ? localFull : path.join(SCRIPT_DIR, "verify-full.mjs");
     const fullArgs = [fullScript, `--root=${ROOT}`, ...(dryRun ? ["--dry-run"] : [])];
+    const escEnv = { ...process.env };
+    delete escEnv.HARNESS_ROOT;
     const res = spawnSync(process.execPath, fullArgs, {
       cwd: ROOT,
       stdio: "inherit",
-      env: { ...process.env, HARNESS_ROOT: ROOT },
+      env: escEnv,
     });
     const exitCode = res.status ?? 1;
     appendMetric(config, {
@@ -452,13 +478,17 @@ if (changedMode) {
     console.log("[verify:task] --changed: スライス変更なし（デフォルト検証を実行します）");
   }
 } else if (explicitSlice !== null) {
-  if (isConfigured(config.boundary?.sliceDir)) {
-    const sliceRoot = path.join(ROOT, normalizeRelPath(config.boundary.sliceDir));
-    const targetDir = path.join(sliceRoot, explicitSlice);
-    if (fs.existsSync(sliceRoot) && (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory())) {
+  const sliceDirs = getConfiguredSliceDirs(config);
+  const existingRoots = sliceDirs.map((d) => path.join(ROOT, d)).filter((p) => fs.existsSync(p));
+  if (existingRoots.length > 0) {
+    const found = existingRoots.some((sliceRoot) => {
+      const targetDir = path.join(sliceRoot, explicitSlice);
+      return fs.existsSync(targetDir) && fs.statSync(targetDir).isDirectory();
+    });
+    if (!found) {
       fail(
-        `スライス '${explicitSlice}' が ${config.boundary.sliceDir} 配下にディレクトリとして見つかりません`,
-        `${config.boundary.sliceDir} 配下に存在するスライスディレクトリ名を指定してください`
+        `スライス '${explicitSlice}' が ${sliceDirs.join(", ")} 配下にディレクトリとして見つかりません`,
+        `${sliceDirs.join(", ")} 配下に存在するスライスディレクトリ名を指定してください`
       );
     }
   }

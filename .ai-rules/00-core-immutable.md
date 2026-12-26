@@ -23,13 +23,14 @@
 
 ## 4. 検証マトリクス・E2E下限・完了報告
 - **検証マトリクス:**
+  - 日常タスクの完了検証は原則 **`verify:task --changed`** を1回実行する（共有領域・認証・DB・設定等の全体対象変更は自動で `verify:full` へ昇格。リリース前や明示的全件確認時のみ `verify:full` を直接実行）。
   - 純粋計算のみ: `check:harness` → 静的検証 → 対象単体テスト
   - API / DB / 認可 / 状態遷移: 上記 ＋ **モックなしの実DB・実ハンドラ・実認可を通す結合テスト**（マイグレーション追加時は旧スキーマ＋既存データ適用テスト1件含む）
   - スライスUI・主要導線: `verify:task <slice>`（`check:harness` → 静的検証 → 対象テスト → 対象E2E＋スモークE2E）
   - 共有UI/レイアウト・認証/認可・DBスキーマ・完成・リリース前: `verify:full`（全テスト＋全E2E＋`10` の Web 標準監査〔有効時〕）
-- **実ブラウザE2E下限:** UIなし専用スライスのみ `sdd.e2eExemptSlices` で除外可。主要導線・永続化・ネイティブUIは Desktop/Mobile 2ビューポート・a11y基準ロケータ（曖昧選択・固定待機禁止）・console/未処理例外/意図しない5xx検知・`@axe-core/playwright`（critical/serious 0件）・基礎セキュリティヘッダ/Cookieを検証する。
-- **責務境界:** 汎用ハーネス（`scripts/check-harness.mjs`）は抽象検証に限定し、境界分離・テスト衛生・静的品質は採用言語のネイティブ機構/Linterを第一選択とする。それらが見ない層のみ `scripts/project-checks/*`（最小テスト併設）で補う。
-- **完了報告:** 固定長文形式は不要。**変更概要・適用した検証結果（終了コード/件数）・仕様/設定同期・`harness-allow` 件数と理由**を簡潔に示す。E2E未実行時は完了扱いにせず理由と未検証範囲を明記して停止する。
+- **実ブラウザE2E下限:** UIなし専用スライスのみ `sdd.e2eExemptSlices` で除外可。主要導線・永続化・ネイティブUIは Desktop/Mobile 2ビューポート・a11y基準ロケータ（曖昧選択・固定待機禁止）・console/未処理例外/意図しない5xx検知・`@axe-core/playwright`（critical/serious 0件）・基礎セキュリティヘッダ/Cookieを検証する。初回構築および起動/環境変数/DB/認証変更時は、テスト用環境変数なしの素起動（`README.md` 手順で `/healthz`＋トップ/ログイン到達を確認する Fresh Boot Smoke）も実施する。
+- **責務境界:** 汎用ハーネス（`scripts/check-harness.mjs`）は抽象検証に限定し、境界分離・テスト衛生・静的品質は採用言語のネイティブ機構/Linterを第一選択とする。それらが見ない層のみ `scripts/project-checks/*`（最小テスト併設）で補う。境界分離・認可・テスト衛生を担うネイティブ Linter ルールおよび `scripts/project-checks/*` には、意図的な違反を失敗させる**負の回帰テスト（1〜2件）**を併設し、設定のサイレント劣化を防ぐ。
+- **完了報告:** 固定長文形式は不要。**変更概要・適用した検証結果（終了コード/件数）・仕様/設定同期・`harness-allow` 件数と理由・`fitness` の `[WARN]` 残存状況**を簡潔に示す。E2E未実行時は完了扱いにせず理由と未検証範囲を明記して停止する。
 
 ## 5. 継続進化（ハーネス・アーキテクチャ・Skills の代謝）
 - **観測と自律昇格・剪定:** 検証ログは `.harness/metrics.jsonl` に自動蓄積される。初回遭遇の再現性ある罠・回避策は `.ai-rules/20-project-mutable.md`（上限50行）へ1〜3行追記し `node scripts/sync-ai-rules.mjs` で同期する（単発ミスは書かない）。再発する罠の機械化昇格と、不要になったルール・チェック・例外の剪定は `.agents/skills/harness-evolution/SKILL.md` に従う。

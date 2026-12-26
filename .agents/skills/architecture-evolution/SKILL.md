@@ -26,7 +26,8 @@ description: 規模拡大や構造劣化の兆候（fitness 警告・共有領�
 | `shared/`・`sharedDomainDir` の比率肥大 / 競合多発 | 中核ドメイン単位へサブ分割し、Write 所有権と単一更新入口を分離 |
 | `verify:full` 昇格率が高い（共有レイアウト等への集中） | ナビゲーション・ルート定義をレジストリ／設定配列駆動にし、日常変更をスライスへ閉じる |
 | 複数スライス同時変更ホットスポットが反復 | 専用オーケストレーションスライスまたは非同期イベント（Outbox 等）へ分離し、必要ならテーブル Write 所有権チェックを `scripts/project-checks/*` へ追加 |
-| `verify:task` / `verify:full` の遅延 | ビルドステップの独立化（二重ビルド解消）、テストDB分離、E2E並列化、CIシャーディング |
+| `verify:task` / `verify:full` の遅延 | ビルドステップの独立化（二重ビルド解消）、テストDB分離、E2E並列化、CIシャーディング、ネイティブキャッシュ・差分テスト高速化（Turborepo / Cargo / Vitest 等。`verify:full` ガードを安易に除外して緩めない） |
+| 複数コンテキスト・モノレポへの規模拡大 | `harness.config.json` で `boundary.sliceDirs`（複数スライスルート）へ拡張し、合成層は `fitness.extraDirs` に行数監視を追加 |
 | 業務複雑化・仕様とテストの乖離リスク増 | `harness.config.json` で `trace.enabled: true` を有効化 |
 
 ## 実行と境界（ラチェット原則）

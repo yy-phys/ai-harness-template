@@ -21,7 +21,7 @@ const selectedStages = onlyArg
       .filter(Boolean)
   : null;
 
-const VALID_STAGES = ["rules", "sdd", "trace", "migration-safety", "fitness", "custom"];
+const VALID_STAGES = ["rules", "sdd", "trace", "migration-safety", "allow", "fitness", "custom"];
 
 if (selectedStages) {
   const unknown = selectedStages.filter((s) => !VALID_STAGES.includes(s));
@@ -141,15 +141,32 @@ function checkAllowDirective(rawLines, lineIndices, commentPrefix = "--|\\/\\/")
   return { allowed: false, invalidReason: sawInvalid, reason: "" };
 }
 
+/** @param {any} config @returns {string[]} */
+function getConfiguredSliceDirs(config) {
+  /** @type {Set<string>} */
+  const out = new Set();
+  const b = config.boundary ?? {};
+  if (isConfigured(b.sliceDir)) {
+    const norm = normalizeRelPath(b.sliceDir);
+    if (norm) out.add(norm);
+  }
+  if (Array.isArray(b.sliceDirs)) {
+    for (const rel of b.sliceDirs) {
+      if (!isConfigured(rel)) continue;
+      const norm = normalizeRelPath(rel);
+      if (norm) out.add(norm);
+    }
+  }
+  return [...out];
+}
+
 /** @param {any} config */
 function listSlices(config) {
-  /** @type {Array<{ name: string, relDir: string, absDir: string }>} */
+  /** @type {Array<{ name: string, rootRel: string, relDir: string, absDir: string }>} */
   const out = [];
-  const sliceDirRel = config.boundary?.sliceDir;
-  if (isConfigured(sliceDirRel)) {
-    const rel = normalizeRelPath(sliceDirRel);
-    for (const name of listSubdirs(path.join(ROOT, rel))) {
-      out.push({ name, relDir: `${rel}/${name}`, absDir: path.join(ROOT, rel, name) });
+  for (const rootRel of getConfiguredSliceDirs(config)) {
+    for (const name of listSubdirs(path.join(ROOT, rootRel))) {
+      out.push({ name, rootRel, relDir: `${rootRel}/${name}`, absDir: path.join(ROOT, rootRel, name) });
     }
   }
   return out;
@@ -173,6 +190,7 @@ const CONFIG_SCHEMA = {
   sections: {
     boundary: {
       sliceDir: ["string|null", isStringOrNull],
+      sliceDirs: ["string[]", isStringArray],
       publicApiFiles: ["string[]", isStringArray],
       sharedDir: ["string|null", isStringOrNull],
       sharedUiDir: ["string|null", isStringOrNull],
@@ -214,6 +232,8 @@ const CONFIG_SCHEMA = {
       maxCoChangeSlices: ["number (>=2)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 2],
       maxMutableLines: ["number", isPositiveNumber],
       maxSkills: ["number", isPositiveNumber],
+      extraDirs: ["string[]", isStringArray],
+      failureRecoveryPasses: ["number (>=1)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 1],
     },
     telemetry: {
       enabled: ["boolean", (v) => typeof v === "boolean"],
@@ -384,13 +404,13 @@ function collectSliceTests(sliceAbs, sliceName, sdd) {
 
 // --- Stage 2: sdd ---
 function checkSdd(config) {
-  const sliceDirRel = config.boundary?.sliceDir;
-  if (!isConfigured(sliceDirRel)) {
-    return { violations: [], skipped: "boundary.sliceDir 未設定のためスキップ" };
+  const sliceDirs = getConfiguredSliceDirs(config);
+  if (sliceDirs.length === 0) {
+    return { violations: [], skipped: "boundary.sliceDir / boundary.sliceDirs 未設定のためスキップ" };
   }
-  const sliceAbs = path.join(ROOT, sliceDirRel);
-  if (!fs.existsSync(sliceAbs)) {
-    return { violations: [], skipped: `${sliceDirRel} 未作成のためスキップ` };
+  const existingDirs = sliceDirs.filter((d) => fs.existsSync(path.join(ROOT, d)));
+  if (existingDirs.length === 0) {
+    return { violations: [], skipped: `${sliceDirs.join(", ")} 未作成のためスキップ` };
   }
 
   const sdd = config.sdd ?? {};
@@ -418,17 +438,15 @@ function checkSdd(config) {
     });
   }
 
-  const sliceNames = listSubdirs(sliceAbs);
-  if (sliceNames.length === 0 && violations.length === 0) {
-    return { violations: [], skipped: `${sliceDirRel} 配下にスライス未作成のためスキップ` };
+  const slices = listSlices(config);
+  if (slices.length === 0 && violations.length === 0) {
+    return { violations: [], skipped: `${existingDirs.join(", ")} 配下にスライス未作成のためスキップ` };
   }
 
-  const normSliceDir = normalizeRelPath(sliceDirRel);
   const unitHintDir = isConfigured(sdd.unitTestDir) ? `${normalizeRelPath(sdd.unitTestDir)}/<slice>` : null;
   const e2eHintDir = isConfigured(sdd.e2eTestDir) ? `${normalizeRelPath(sdd.e2eTestDir)}/<slice>` : null;
-  for (const sliceName of sliceNames) {
-    const dirAbs = path.join(sliceAbs, sliceName);
-    const relDir = `${normSliceDir}/${sliceName}`;
+  for (const slice of slices) {
+    const { name: sliceName, absDir: dirAbs, relDir } = slice;
 
     const specPath = path.join(dirAbs, specName);
     if (!fs.existsSync(specPath)) {
@@ -455,7 +473,8 @@ function checkSdd(config) {
         fix: `${relDir}/${specName} の受け入れ基準に基づき ${targetHint} へ単体/結合テストを追加してください`,
       });
     }
-    if (sdd.requireE2eTest !== false && !e2eExemptSlices.has(sliceName) && e2eFiles.length === 0) {
+    const isExempt = e2eExemptSlices.has(sliceName) || e2eExemptSlices.has(relDir);
+    if (sdd.requireE2eTest !== false && !isExempt && e2eFiles.length === 0) {
       const targetHint = e2eHintDir ? `${relDir} または ${e2eHintDir.replace("<slice>", sliceName)}` : relDir;
       violations.push({
         msg: `${relDir} に実ブラウザE2Eテストがありません`,
@@ -772,7 +791,71 @@ function readTelemetry(config) {
   return { exists: true, entries };
 }
 
-// --- Stage 5: fitness (language-agnostic architecture & evolution telemetry sensors) ---
+// --- Stage 5: allow (language-agnostic source harness-allow audit & telemetry count) ---
+const SOURCE_ALLOW_RE = /(?:^|[\s;)}])(?:\/\/|#|--|\/\*)\s*harness-allow(?::(.*?))?(?:\*\/)?\s*$/;
+
+function checkAllowAudit(config) {
+  const b = config.boundary ?? {};
+  const sdd = config.sdd ?? {};
+  const f = isPlainObject(config.fitness) ? config.fitness : {};
+  const targetDirs = [
+    ...listSlices(config).map((s) => s.absDir),
+    ...[
+      b.sharedDir,
+      b.sharedDomainDir,
+      b.sharedUiDir,
+      b.appDir,
+      sdd.unitTestDir,
+      sdd.e2eTestDir,
+      ...(Array.isArray(f.extraDirs) ? f.extraDirs : []),
+    ]
+      .filter(isConfigured)
+      .map((d) => path.join(ROOT, normalizeRelPath(d))),
+  ];
+
+  /** @type {Set<string>} */
+  const sourceFiles = new Set();
+  for (const absDir of targetDirs) {
+    for (const fileAbs of collectFiles(absDir, /.*/)) {
+      if (NON_SOURCE_EXT_RE.test(fileAbs) || /\.sql$/i.test(fileAbs)) continue;
+      sourceFiles.add(path.resolve(fileAbs));
+    }
+  }
+
+  if (sourceFiles.size === 0) {
+    return { violations: [], allows: [], skipped: "検査対象のソースファイル未作成のためスキップ" };
+  }
+
+  const violations = [];
+  const allows = [];
+  for (const fileAbs of [...sourceFiles].sort()) {
+    try {
+      const stat = fs.statSync(fileAbs);
+      if (stat.size > MAX_FITNESS_FILE_BYTES) continue;
+      const relFile = toPosix(path.relative(ROOT, fileAbs));
+      const rawLines = fs.readFileSync(fileAbs, "utf8").replace(/\r\n/g, "\n").split("\n");
+      for (let i = 0; i < rawLines.length; i++) {
+        const match = rawLines[i].match(SOURCE_ALLOW_RE);
+        if (!match) continue;
+        const reason = (match[1] ?? "").trim();
+        if (reason.length >= 5) {
+          allows.push({ stage: "allow", file: relFile, line: i + 1, reason });
+        } else {
+          violations.push({
+            msg: `${relFile}:${i + 1}: harness-allow の理由が不足しています`,
+            fix: "`// harness-allow: <5文字以上の具体的な理由>`（または言語のコメント形式）を明記してください",
+          });
+        }
+      }
+    } catch {
+      // Ignore unreadable files
+    }
+  }
+
+  return { violations, allows };
+}
+
+// --- Stage 6: fitness (language-agnostic architecture & evolution telemetry sensors) ---
 const NON_SOURCE_EXT_RE = /\.(?:md|json|lock|svg|png|jpg|jpeg|webp|gif|ico|woff|woff2|map|snap|pdf|zip)$/i;
 const MAX_FITNESS_FILE_BYTES = 512 * 1024;
 
@@ -803,6 +886,10 @@ function checkFitness(config) {
     isPositiveNumber(opts.repeatedFailureThreshold) && opts.repeatedFailureThreshold >= 2
       ? opts.repeatedFailureThreshold
       : 3;
+  const failureRecoveryPasses =
+    isPositiveNumber(opts.failureRecoveryPasses) && opts.failureRecoveryPasses >= 1
+      ? Math.floor(opts.failureRecoveryPasses)
+      : 2;
   const maxCoChangeSlices =
     isPositiveNumber(opts.maxCoChangeSlices) && opts.maxCoChangeSlices >= 2 ? opts.maxCoChangeSlices : 3;
   const maxMutableLines = isPositiveNumber(opts.maxMutableLines) ? opts.maxMutableLines : 35;
@@ -838,6 +925,8 @@ function checkFitness(config) {
   const sliceFileSet = new Set();
   /** @type {Set<string>} */
   const sharedFileSet = new Set();
+  /** @type {Set<string>} */
+  const extraLineCheckSet = new Set();
   /** @type {Array<{ rel: string, lines: number }>} */
   const largeFiles = [];
 
@@ -877,7 +966,16 @@ function checkFitness(config) {
     }
   }
 
-  const inspected = new Set([...sliceFileSet, ...sharedFileSet]);
+  // appDir および fitness.extraDirs は行数監視に含めるが sharedRatio の計算には混ぜない
+  for (const dirRel of [b.appDir, ...(Array.isArray(opts.extraDirs) ? opts.extraDirs : [])]) {
+    if (!isConfigured(dirRel)) continue;
+    const absDir = path.join(ROOT, normalizeRelPath(dirRel));
+    for (const fileAbs of collectFiles(absDir, /.*/)) {
+      extraLineCheckSet.add(path.resolve(fileAbs));
+    }
+  }
+
+  const inspected = new Set([...sliceFileSet, ...sharedFileSet, ...extraLineCheckSet]);
   for (const absPath of inspected) {
     checkSourceLines(absPath);
   }
@@ -966,48 +1064,90 @@ function checkFitness(config) {
       }
     }
 
-    const recentAll = telemetry.entries.slice(-20);
+    // 同一失敗の反復判定（ツール別窓 + 連続 PASS による回復減衰）
     /** @type {Map<string, number>} */
-    const failureCounts = new Map();
-    for (const e of recentAll) {
-      if (typeof e.failedStep === "string" && e.failedStep) {
-        const key = `${e.tool ?? "run"}:${e.failedStep}`;
-        failureCounts.set(key, (failureCounts.get(key) ?? 0) + 1);
+    const activeFailures = new Map();
+
+    const recordVerifyToolFailures = (toolName, predicate) => {
+      const windowEntries = telemetry.entries.filter(predicate).slice(-20);
+      /** @type {Map<string, { count: number, lastFailIdx: number }>} */
+      const stats = new Map();
+      for (let i = 0; i < windowEntries.length; i++) {
+        const step = windowEntries[i].failedStep;
+        if (typeof step !== "string" || !step) continue;
+        const cur = stats.get(step) ?? { count: 0, lastFailIdx: -1 };
+        cur.count++;
+        cur.lastFailIdx = i;
+        stats.set(step, cur);
       }
-      if (Array.isArray(e.failedStages)) {
-        for (const stageName of e.failedStages) {
-          if (typeof stageName === "string" && stageName) {
-            const key = `check-harness:${stageName}`;
-            failureCounts.set(key, (failureCounts.get(key) ?? 0) + 1);
-          }
+      for (const [step, { count, lastFailIdx }] of stats.entries()) {
+        if (count < repeatedFailureThreshold) continue;
+        let passesAfter = 0;
+        for (let i = lastFailIdx + 1; i < windowEntries.length; i++) {
+          const e = windowEntries[i];
+          const passedStep =
+            e.ok === true || (Array.isArray(e.steps) && e.steps.some((s) => s && s.name === step && s.ok === true));
+          if (passedStep) passesAfter++;
+        }
+        if (passesAfter < failureRecoveryPasses) {
+          activeFailures.set(`${toolName}:${step}`, count);
         }
       }
+    };
+
+    recordVerifyToolFailures("verify-task", (e) => e.tool === "verify-task" && e.escalated !== true);
+    recordVerifyToolFailures("verify-full", (e) => e.tool === "verify-full");
+
+    const harnessWindow = telemetry.entries.filter((e) => e.tool === "check-harness").slice(-20);
+    /** @type {Map<string, { count: number, lastFailIdx: number }>} */
+    const harnessStats = new Map();
+    for (let i = 0; i < harnessWindow.length; i++) {
+      const failedStages = harnessWindow[i].failedStages;
+      if (!Array.isArray(failedStages)) continue;
+      for (const stageName of failedStages) {
+        if (typeof stageName !== "string" || !stageName) continue;
+        const cur = harnessStats.get(stageName) ?? { count: 0, lastFailIdx: -1 };
+        cur.count++;
+        cur.lastFailIdx = i;
+        harnessStats.set(stageName, cur);
+      }
     }
-    const repeated = [...failureCounts.entries()]
-      .filter(([, count]) => count >= repeatedFailureThreshold)
-      .sort((a, bItem) => bItem[1] - a[1]);
+    for (const [stageName, { count, lastFailIdx }] of harnessStats.entries()) {
+      if (count < repeatedFailureThreshold) continue;
+      let passesAfter = 0;
+      for (let i = lastFailIdx + 1; i < harnessWindow.length; i++) {
+        const e = harnessWindow[i];
+        const ranStage = !Array.isArray(e.stages) || e.stages.includes(stageName);
+        const failedStage = Array.isArray(e.failedStages) && e.failedStages.includes(stageName);
+        if (ranStage && !failedStage) passesAfter++;
+      }
+      if (passesAfter < failureRecoveryPasses) {
+        activeFailures.set(`check-harness:${stageName}`, count);
+      }
+    }
+
+    const repeated = [...activeFailures.entries()].sort((a, bItem) => bItem[1] - a[1]);
     if (repeated.length > 0) {
       const summary = repeated
         .slice(0, 3)
         .map(([k, c]) => `${k}(${c}回)`)
         .join(", ");
       findings.push({
-        msg: `直近20回の実行で同一の失敗が繰り返されています: ${summary}`,
+        msg: `直近の実行で同一の失敗が繰り返されています: ${summary}`,
         fix: ".agents/skills/harness-evolution/SKILL.md に従い、原因解消または Linter / scripts/project-checks/* への機械化昇格を行ってください",
       });
     }
   }
 
   // 6. Git 複数スライス同時変更ホットスポット
-  const sliceDirNorm = isConfigured(b.sliceDir) ? normalizeRelPath(b.sliceDir) : null;
-  if (sliceDirNorm && slices.length >= maxCoChangeSlices && fs.existsSync(path.join(ROOT, ".git"))) {
+  const sliceDirPrefixes = getConfiguredSliceDirs(config).map((d) => `${d}/`);
+  if (sliceDirPrefixes.length > 0 && slices.length >= maxCoChangeSlices && fs.existsSync(path.join(ROOT, ".git"))) {
     const gitRes = spawnSync("git", ["-c", "core.quotepath=false", "log", "--name-only", "--pretty=format:---", "-n", "20"], {
       cwd: ROOT,
       encoding: "utf8",
     });
     if (gitRes.status === 0 && gitRes.stdout) {
-      const prefix = `${sliceDirNorm}/`;
-      const validSliceNames = new Set(slices.map((s) => s.name));
+      const validSliceRelDirs = new Set(slices.map((s) => s.relDir));
       let hotspotCommits = 0;
       const commits = gitRes.stdout.split(/^---$/m);
       for (const block of commits) {
@@ -1015,9 +1155,13 @@ function checkFitness(config) {
         const touched = new Set();
         for (const rawLine of block.split(/\r?\n/)) {
           const file = rawLine.trim().replace(/\\/g, "/");
-          if (!file.startsWith(prefix)) continue;
-          const seg = file.slice(prefix.length).split("/")[0];
-          if (seg && validSliceNames.has(seg)) touched.add(seg);
+          for (const prefix of sliceDirPrefixes) {
+            if (!file.startsWith(prefix)) continue;
+            const seg = file.slice(prefix.length).split("/")[0];
+            const relDir = seg ? `${prefix}${seg}` : "";
+            if (relDir && validSliceRelDirs.has(relDir)) touched.add(relDir);
+            break;
+          }
         }
         if (touched.size >= maxCoChangeSlices) hotspotCommits++;
       }
@@ -1060,7 +1204,7 @@ function checkFitness(config) {
   return { violations: [], warnings: findings };
 }
 
-// --- Stage 6: custom (project-specific extensible checks) ---
+// --- Stage 7: custom (project-specific extensible checks) ---
 function checkCustom(config) {
   const checks = Array.isArray(config.customChecks) ? config.customChecks : [];
   if (checks.length === 0) {
@@ -1114,6 +1258,7 @@ function main() {
     sdd: () => checkSdd(config),
     trace: () => checkTrace(config),
     "migration-safety": () => checkMigrationSafety(config),
+    allow: () => checkAllowAudit(config),
     fitness: () => checkFitness(config),
     custom: () => checkCustom(config),
   };

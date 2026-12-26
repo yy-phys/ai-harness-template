@@ -89,6 +89,28 @@ jobs:
         if: steps.state.outputs.initialized == 'true'
         run: node scripts/check-harness.mjs
 
+      - name: Summarize Architecture & Harness Fitness
+        if: steps.state.outputs.initialized == 'true'
+        shell: bash
+        env:
+          HARNESS_NO_TELEMETRY: "1"
+        run: |
+          set +e
+          fitness_out="$(node scripts/check-harness.mjs --only=fitness 2>&1)"
+          fitness_rc=$?
+          set -e
+          echo "$fitness_out"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Architecture & Harness Fitness"
+              echo ""
+              echo '```text'
+              echo "$fitness_out"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$fitness_rc"
+
       - name: Protect Core Rules on PR
         if: steps.state.outputs.initialized == 'true' && github.event_name == 'pull_request'
         shell: bash
