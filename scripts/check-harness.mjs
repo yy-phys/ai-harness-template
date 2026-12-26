@@ -910,6 +910,8 @@ function checkFitness(config) {
 
   /** @type {Array<{ msg: string, fix: string }>} */
   const findings = [];
+  /** @type {string[]} */
+  const infos = [];
   const specName = config.sdd?.specFileName ?? "SPEC.md";
 
   // 1. スライス数
@@ -1064,9 +1066,20 @@ function checkFitness(config) {
       }
     }
 
-    // 同一失敗の反復判定（ツール別窓 + 連続 PASS による回復減衰）
+    // 同一失敗の反復判定（ツール別窓 + 連続 PASS による 3 段階回復減衰）
     /** @type {Map<string, number>} */
     const activeFailures = new Map();
+    /** @type {Array<{ key: string, passesAfter: number }>} */
+    const recoveringFailures = [];
+
+    const classifyFailureState = (key, count, passesAfter) => {
+      if (passesAfter >= failureRecoveryPasses) return;
+      if (passesAfter > 0) {
+        recoveringFailures.push({ key, passesAfter });
+      } else {
+        activeFailures.set(key, count);
+      }
+    };
 
     const recordVerifyToolFailures = (toolName, predicate) => {
       const windowEntries = telemetry.entries.filter(predicate).slice(-20);
@@ -1089,9 +1102,7 @@ function checkFitness(config) {
             e.ok === true || (Array.isArray(e.steps) && e.steps.some((s) => s && s.name === step && s.ok === true));
           if (passedStep) passesAfter++;
         }
-        if (passesAfter < failureRecoveryPasses) {
-          activeFailures.set(`${toolName}:${step}`, count);
-        }
+        classifyFailureState(`${toolName}:${step}`, count, passesAfter);
       }
     };
 
@@ -1121,9 +1132,7 @@ function checkFitness(config) {
         const failedStage = Array.isArray(e.failedStages) && e.failedStages.includes(stageName);
         if (ranStage && !failedStage) passesAfter++;
       }
-      if (passesAfter < failureRecoveryPasses) {
-        activeFailures.set(`check-harness:${stageName}`, count);
-      }
+      classifyFailureState(`check-harness:${stageName}`, count, passesAfter);
     }
 
     const repeated = [...activeFailures.entries()].sort((a, bItem) => bItem[1] - a[1]);
@@ -1136,6 +1145,13 @@ function checkFitness(config) {
         msg: `直近の実行で同一の失敗が繰り返されています: ${summary}`,
         fix: ".agents/skills/harness-evolution/SKILL.md に従い、原因解消または Linter / scripts/project-checks/* への機械化昇格を行ってください",
       });
+    }
+    if (recoveringFailures.length > 0) {
+      const summary = recoveringFailures
+        .slice(0, 3)
+        .map((r) => `${r.key}(${r.passesAfter}/${failureRecoveryPasses})`)
+        .join(", ");
+      infos.push(`回復確認中 (直近PASS済み・再実行不要): ${summary}`);
     }
   }
 
@@ -1199,9 +1215,9 @@ function checkFitness(config) {
   }
 
   if (failOnWarn) {
-    return { violations: findings, warnings: [] };
+    return { violations: findings, warnings: [], infos };
   }
-  return { violations: [], warnings: findings };
+  return { violations: [], warnings: findings, infos };
 }
 
 // --- Stage 7: custom (project-specific extensible checks) ---
@@ -1276,6 +1292,11 @@ function main() {
     const res = stageMap[stage]();
     if (Array.isArray(res.allows) && res.allows.length > 0) {
       allAllows.push(...res.allows);
+    }
+    if (Array.isArray(res.infos) && res.infos.length > 0) {
+      for (const info of res.infos) {
+        console.log(`[INFO] ${stage}: ${info}`);
+      }
     }
     if (res.violations.length > 0) {
       failedCount++;

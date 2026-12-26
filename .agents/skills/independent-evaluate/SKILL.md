@@ -12,6 +12,7 @@ description: 実装文脈から切り離した独立 Evaluator（Outside Judge�
 - 大きな機能スライスや複数ファイルを跨ぐ変更の完成時
 - アーキテクチャ改修後・認証/認可/DB変更後・リリース前
 - UI 変更で 1 周目（機能・E2E）通過後の **Second Round（視覚品質引き上げ）** 評価時
+- **標準実行順序:** `verify:task --changed`（または `verify:full`）→ `e2e:screenshots`（UI変更時）→ Fresh Boot Smoke（起動/認証/DB/環境変更時）→ 本 Skill 実行（全生素材を一括投入）。
 
 ## 原則（Outside Validation）
 - 実装者の「問題なく動いています」「確認済みです」という**自己報告は根拠にしない**。

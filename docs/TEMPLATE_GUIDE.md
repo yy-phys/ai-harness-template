@@ -15,7 +15,7 @@
 - **視覚デザイン・品質下限の3層分担:** デザインの統一性や余白リズムはルートの `DESIGN.md` やデザイン系スキルで規定し、自動 E2E は壊れない下限（横はみ出し・ロケータ・エラー監視・`@axe-core/playwright` 実行時アクセシビリティ監査・基礎セキュリティヘッダ/Cookie・`/healthz` 疎通）に徹します。整列ズレや重なり・情報階層等の視覚 QA は、UI 変更時に実スクリーンショットを用いた Second Round／独立評価で引き上げます。
 - **小規模から業務中規模まで精度を落とさない4つの設計軸:**
   1. **薄い汎用ハーネス＋Fail-Closed 設定検証:** `scripts/check-harness.mjs` は `harness.config.json` の未知キー／型ミスを即時ブロックし、対象ファイル 0 件のステージは必ず `[SKIP]` として誤認を防ぎます。
-  2. **人間のレビュー面（Review Surface）の自動分離と多言語 `trace`:** `verify-task.mjs --changed`（または `--review-surface`）と PR CI Summary が、変更を「人間が握るべき仕様（`SPEC.md` / `PRODUCT_SPEC.md`）・公開契約・DBマイグレーション・認可/設定/Skills（`harness-allow`）・仕様未変更の既存テスト書き換え」と「機械検証に委ねるスライス内部実装」に自動分離します。中規模向けオプション `trace.enabled: true` を有効化すると、`SPEC.md` の `AC-01`... とテストの双方向網羅を機械保証します。
+  2. **人間のレビュー面（Review Surface）の自動分離と多言語 `trace`:** `verify-task.mjs --changed`（または `--review-surface`）と PR CI Summary が、変更を「人間が握るべき仕様（`SPEC.md` / `PRODUCT_SPEC.md`）・公開契約・DBマイグレーション・認可/設定/Skills（`harness-allow`）・仕様未変更の既存テスト書き換え（削除・書き換えのみ検知し、純粋なテスト追記は除外）」と「機械検証に委ねるスライス内部実装」に自動分離します。中規模向けオプション `trace.enabled: true` を有効化すると、`SPEC.md` の `AC-01`... とテストの双方向網羅を機械保証します。
   3. **「コードから分かる一覧」の手動二重管理の排除:** `docs/PRODUCT_SPEC.md` には画面一覧やスライス一覧を転記せず、コードから読めない「Why・データ不変条件・横断業務ルール（権限・状態遷移制約）」のみを記載します。
   4. **並列AIエージェントで衝突しない非中央集権運用:** 日常のスライス追加・改修は対象スライス配下だけで完結し、中央ファイル（`PRODUCT_SPEC.md`・`README.md`）への毎回編集を不要にすることでマージ競合を防ぎます。
 - **動作前提:** 補助スクリプト実行用に Node.js 20+、ローカルの `.githooks/pre-commit` 用に POSIX シェル環境（macOS / Linux / WSL / Git Bash）を利用します。
@@ -61,7 +61,7 @@
 3. **`trace`（`trace: true` または `trace.enabled: true` 時のみ実行）:** 各スライス `SPEC.md` の受け入れ基準（`AC-01`...）とスライス内（および `sdd.unitTestDir` / `sdd.e2eTestDir` 配下）テストファイルに出現する ID の純粋な 1対1 双方向突合（言語構文分岐なし。スキップ禁止はテストランナー／Linter で強制）
 4. **`migration-safety`:** マイグレーションSQL（`migrations/` 等、未作成時は `[SKIP]`）における破壊的DDL（`DROP TABLE`・`DROP COLUMN`・`TRUNCATE`）および後方互換性のない `ALTER TABLE ... ADD COLUMN ... NOT NULL`（`DEFAULT` 未指定）を Fail-Closed でブロック（人間承認済み例外のみ `-- harness-allow: <5文字以上の理由>` で許可）。コード系 ORM マイグレーション採用時は、言語ネイティブ機構または `scripts/project-checks/*` で補完する。
 5. **`allow`:** 全ソース（スライス・共有領域・`appDir`・テストディレクトリ・`fitness.extraDirs`、`.sql` と非ソース拡張子は除外）のコメント形式 `harness-allow` を言語非依存で走査し、理由5文字未満をブロック・有効例外を一覧表示して `.harness/metrics.jsonl` の `allowCount` へ反映する。
-6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** 言語非依存の構造健全性・進化トリガーを計測する。対象はスライス数・スライス内ファイル数・単一ファイル行数（`appDir` と `fitness.extraDirs` を含むが共有比率には混ぜない）・共有領域比率（絶対パス重複排除）・`.harness/metrics.jsonl`（検証遅延・`verify:full` 昇格率・ツール別窓＋連続PASS回復減衰〔既定 `failureRecoveryPasses: 2`〕付き同一失敗反復）・Git 直近コミットの複数スライス同時変更ホットスポット・`.ai-rules/20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）。
+6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** 言語非依存の構造健全性・進化トリガーを計測する。対象はスライス数・スライス内ファイル数・単一ファイル行数（`appDir` と `fitness.extraDirs` を含むが共有比率には混ぜない）・共有領域比率（絶対パス重複排除）・`.harness/metrics.jsonl`（検証遅延・`verify:full` 昇格率・ツール別窓＋連続PASS回復減衰〔既定 `failureRecoveryPasses: 2`。回復確認中の `1 .. failureRecoveryPasses - 1` は `[INFO]` 表示のみとして Over-Testing 抑止との衝突を回避〕付き同一失敗反復）・Git 直近コミットの複数スライス同時変更ホットスポット・`.ai-rules/20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）。
 7. **`custom`（現場拡張 Fail-Closed スロット）:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。テンプレート・CSSトークン・認可ラッパー等の固有チェックや、境界分離・認可・テスト衛生を委譲したネイティブ Linter ルールには、サイレント劣化を防ぐ**負の回帰テスト（1〜2件）**を併設する。
 
 ### 生データ観測・自律昇格・定期剪定の進化サイクル

@@ -395,11 +395,18 @@ test("verify-task & verify-full: serial execution, {slice}, skipIfE2eExempt, ful
       assert.equal(git(["checkout", "--", trigger]).status, 0);
     }
 
-    // 4. Review Surface classifies specs, public API, fullTriggerPaths, spec-less test edit, and counts code/SQL harness-allow
+    // Pure append to an existing test without SPEC change must NOT trigger Oracle Drift
+    fs.appendFileSync(path.join(dir, "src/features/receipt/receipt_test.go"), "// appended regression test\n", "utf8");
+    const appendOnlyRes = runNode(VERIFY_TASK, dir, ["--review-surface"]);
+    assert.equal(appendOnlyRes.status, 0, appendOnlyRes.stderr);
+    assert.match(appendOnlyRes.stdout, /仕様未変更の既存テスト変更 \(0\): なし/);
+    assert.equal(git(["checkout", "--", "src/features/receipt/receipt_test.go"]).status, 0);
+
+    // 4. Review Surface classifies specs, public API, fullTriggerPaths, spec-less test rewrite, and counts code/SQL harness-allow
     fs.appendFileSync(path.join(dir, "src/features/tasks/SPEC.md"), "- [ ] AC-02: edit\n", "utf8");
     fs.appendFileSync(path.join(dir, "src/features/tasks/api.go"), "// harness-allow: 移行期間中の公開口互換\n", "utf8");
     fs.appendFileSync(path.join(dir, "src/features/tasks/tasks_test.go"), "// synced\n", "utf8");
-    fs.appendFileSync(path.join(dir, "src/features/receipt/receipt_test.go"), "// weakened?\n", "utf8");
+    fs.writeFileSync(path.join(dir, "src/features/receipt/receipt_test.go"), "// weakened!\n", "utf8");
     fs.appendFileSync(path.join(dir, "manifest.toml"), "# dep update\n", "utf8");
     fs.appendFileSync(path.join(dir, "docs/NOTES.md"), "- mention harness-allow: in markdown\n", "utf8");
 
@@ -421,13 +428,19 @@ test("verify-task & verify-full: serial execution, {slice}, skipIfE2eExempt, ful
     const md = fs.readFileSync(summaryFile, "utf8");
     assert.match(md, /New `harness-allow` lines: 1\)/);
 
-    // 5. verify-full Fail-Fast
+    // 4b. Deleting a tracked test file without SPEC change triggers Oracle Drift
+    fs.rmSync(path.join(dir, "src/features/receipt/receipt_test.go"));
+    const delRes = runNode(VERIFY_TASK, dir, ["--review-surface"]);
+    assert.equal(delRes.status, 0, delRes.stderr);
+    assert.match(delRes.stdout, /仕様未変更の既存テスト変更 \(1\): \[要確認\] src\/features\/receipt\/receipt_test\.go/);
+
+    // 5. verify-full Fail-Fast + exitCode telemetry + verify-task failure exitCode telemetry
     fs.writeFileSync(
       path.join(dir, "harness.config.json"),
       JSON.stringify(
         baseConfig({
           verify: {
-            task: [{ name: "t", cmd: `${process.execPath} -e "process.exit(0)"` }],
+            task: [{ name: "t-fail", cmd: `${process.execPath} -e "process.exit(3)"` }],
             full: [
               { name: "first", cmd: `${process.execPath} -e "console.log('step-1')"` },
               { name: "second", cmd: `${process.execPath} -e "process.exit(2)"` },
@@ -442,6 +455,17 @@ test("verify-task & verify-full: serial execution, {slice}, skipIfE2eExempt, ful
     assert.equal(fullFailRes.status, 1);
     assert.match(fullFailRes.stdout, /step-1/);
     assert.doesNotMatch(fullFailRes.stdout, /step-3-should-not-run/);
+    const taskFailRes = runNode(VERIFY_TASK, dir, ["tasks"]);
+    assert.equal(taskFailRes.status, 1);
+    const failMetrics = fs
+      .readFileSync(path.join(dir, ".harness/metrics.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    const fullFailEntry = failMetrics.findLast((e) => e.tool === "verify-full" && e.ok === false);
+    const taskFailEntry = failMetrics.findLast((e) => e.tool === "verify-task" && e.ok === false);
+    assert.equal(fullFailEntry?.exitCode, 2);
+    assert.equal(taskFailEntry?.exitCode, 3);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -663,8 +687,8 @@ test("sdd, trace, and verify-task: support separated unitTestDir/e2eTestDir and 
     assert.equal(git(["add", "-A"]).status, 0);
     assert.equal(git(["commit", "-m", "init"]).status, 0);
 
-    // Spec-less edit to separated test triggers Oracle Drift warning + runs unit:player
-    fs.appendFileSync(path.join(dir, "test/features/player/player_test.dart"), "// tweak\n", "utf8");
+    // Spec-less rewrite of separated test triggers Oracle Drift warning + runs unit:player
+    fs.writeFileSync(path.join(dir, "test/features/player/player_test.dart"), "// AC-01 modified\nvoid main() {}\n", "utf8");
     const driftRes = runNode(VERIFY_TASK, dir, ["--changed"]);
     assert.equal(driftRes.status, 0, driftRes.stderr);
     assert.match(driftRes.stdout, /^RUN:unit:player$/m);
@@ -1040,45 +1064,64 @@ test("fitness recovery decay, appDir/extraDirs line checks (without skewing shar
       assert.equal(git(["commit", "-m", `multi ${i}`]).status, 0);
     }
 
-    // 3. Recovery decay: 3 failures + 1 pass -> still warns!
+    // 3. Recovery decay 3-state:
+    // (a) 3 failures + 0 passes -> [WARN] (and exit 1 when failOnWarn=true)
     const metricsFile = path.join(dir, ".harness/metrics.jsonl");
     fs.mkdirSync(path.dirname(metricsFile), { recursive: true });
-    const baseMetrics = [
+    const failingMetrics = [
       { tool: "verify-full", ok: false, failedStep: "e2e" },
       { tool: "verify-full", ok: false, failedStep: "e2e" },
       { tool: "verify-full", ok: false, failedStep: "e2e" },
+      { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
+      { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
+      { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
+    ];
+    fs.writeFileSync(metricsFile, failingMetrics.map((m) => JSON.stringify(m)).join("\n") + "\n", "utf8");
+
+    const warn0 = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(warn0.status, 0, warn0.stderr);
+    assert.match(warn0.stdout, /src\/app\/router\.ts \(12行\)/);
+    assert.match(warn0.stdout, /src\/server\/entry\.ts \(12行\)/);
+    // sharedRatio = 2 / (2 + 8) = 20% (appDir & extraDirs excluded) -> NO shared ratio warning
+    assert.doesNotMatch(warn0.stdout, /共有領域のファイル比率が高くなっています/);
+    assert.match(warn0.stdout, /verify-full:e2e\(3回\)/);
+    assert.match(warn0.stdout, /check-harness:sdd\(3回\)/);
+    assert.match(warn0.stdout, /ホットスポット/);
+
+    // (b) 3 failures + 1 pass -> [INFO] recovering (1/2) only, NO repeated-failure [WARN], even when failOnWarn=true
+    const recoveringMetrics = [
+      ...failingMetrics,
       { tool: "verify-full", ok: true, steps: [{ name: "e2e", ok: true }] },
-      { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
-      { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
-      { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
       { tool: "check-harness", ok: true, stages: ["sdd"], failedStages: [] },
     ];
-    fs.writeFileSync(metricsFile, baseMetrics.map((m) => JSON.stringify(m)).join("\n") + "\n", "utf8");
+    fs.writeFileSync(metricsFile, recoveringMetrics.map((m) => JSON.stringify(m)).join("\n") + "\n", "utf8");
 
-    const warn1 = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
-    assert.equal(warn1.status, 0, warn1.stderr);
-    assert.match(warn1.stdout, /src\/app\/router\.ts \(12行\)/);
-    assert.match(warn1.stdout, /src\/server\/entry\.ts \(12行\)/);
-    // sharedRatio = 2 / (2 + 8) = 20% (appDir & extraDirs excluded) -> NO shared ratio warning
-    assert.doesNotMatch(warn1.stdout, /共有領域のファイル比率が高くなっています/);
-    assert.match(warn1.stdout, /verify-full:e2e\(3回\)/);
-    assert.match(warn1.stdout, /check-harness:sdd\(3回\)/);
-    assert.match(warn1.stdout, /ホットスポット/);
+    const cfgWithFailOnWarn = JSON.parse(fs.readFileSync(path.join(dir, "harness.config.json"), "utf8"));
+    cfgWithFailOnWarn.fitness = { ...cfgWithFailOnWarn.fitness, failOnWarn: true, maxFileLines: 100, maxCoChangeSlices: 99 };
+    fs.writeFileSync(path.join(dir, "harness.config.json"), JSON.stringify(cfgWithFailOnWarn), "utf8");
 
-    // 4. Adding a 2nd consecutive pass clears both repeated-failure warnings
+    const infoRes = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(infoRes.status, 0, `recovering [INFO] must not fail even with failOnWarn=true: ${infoRes.stderr}`);
+    assert.match(infoRes.stdout, /\[INFO\] fitness: 回復確認中.*verify-full:e2e\(1\/2\)/);
+    assert.match(infoRes.stdout, /check-harness:sdd\(1\/2\)/);
+    assert.doesNotMatch(infoRes.stdout, /同一の失敗が繰り返されています/);
+
+    // (c) Adding a 2nd consecutive pass clears both [WARN] and [INFO]
     const recoveredMetrics = [
-      ...baseMetrics,
+      ...recoveringMetrics,
       { tool: "verify-full", ok: true, steps: [{ name: "e2e", ok: true }] },
       { tool: "check-harness", ok: true, stages: ["sdd"], failedStages: [] },
     ];
     fs.writeFileSync(metricsFile, recoveredMetrics.map((m) => JSON.stringify(m)).join("\n") + "\n", "utf8");
-    const warn2 = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
-    assert.equal(warn2.status, 0, warn2.stderr);
-    assert.doesNotMatch(warn2.stdout, /同一の失敗が繰り返されています/);
+    const clearedRes = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(clearedRes.status, 0, clearedRes.stderr);
+    assert.doesNotMatch(clearedRes.stdout, /同一の失敗が繰り返されています/);
+    assert.doesNotMatch(clearedRes.stdout, /回復確認中/);
 
     // 5. verify-task --changed & Review Surface recognize multi sliceDirs
+    assert.equal(git(["checkout", "--", "harness.config.json"]).status, 0);
     fs.appendFileSync(path.join(dir, "apps/admin/features/audit/index.ts"), "// api\n", "utf8");
-    fs.appendFileSync(path.join(dir, "apps/web/features/tasks/tasks.test.ts"), "// drift\n", "utf8");
+    fs.writeFileSync(path.join(dir, "apps/web/features/tasks/tasks.test.ts"), "// AC-01 rewritten\n", "utf8");
     const vtRes = runNode(VERIFY_TASK, dir, ["--changed"]);
     assert.equal(vtRes.status, 0, vtRes.stderr);
     assert.match(vtRes.stdout, /公開契約・DB変更 \(1\): apps\/admin\/features\/audit\/index\.ts/);

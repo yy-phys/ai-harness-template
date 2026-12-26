@@ -118,22 +118,25 @@ for (let i = 0; i < steps.length; i++) {
       tool: "verify-full",
       ok: false,
       failedStep: name,
+      exitCode: 1,
       totalSec: Number(((Date.now() - startedAll) / 1000).toFixed(2)),
       steps: stepResults,
     });
     fail(`ステップ '${name}' の起動に失敗しました: ${res.error.message}`);
   }
   if (res.status !== 0) {
+    const exitCode = res.status ?? 1;
     stepResults.push({ name, ok: false, sec: secNum });
     appendMetric(config, {
       tool: "verify-full",
       ok: false,
       failedStep: name,
+      exitCode,
       totalSec: Number(((Date.now() - startedAll) / 1000).toFixed(2)),
       steps: stepResults,
     });
     fail(
-      `ステップ '${name}' が終了コード ${res.status ?? 1} で失敗しました (${sec}s)`,
+      `ステップ '${name}' が終了コード ${exitCode} で失敗しました (${sec}s)`,
       `失敗したコマンドを個別確認してください: ${cmdText}`
     );
   }

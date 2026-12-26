@@ -42,13 +42,13 @@
 2. **Web標準ガイド／監査ツールのセットアップ（有効時のみ）:** `modern-web-guidance` を採用する場合は `npx modern-web-guidance@latest set-baseline <確定値>`（許容値: `widely` / `newly` / `limited` / `YYYY`）を実行し `.mwgrc` を確認する（エージェントへのスキル導入等で対話が必要な場合は中断せず、人間が実行すべきコマンドを完了報告へ明記する。オプトアウト時はスキップし `harness.config.json` の `verify.full` 該当ステップを `null` にする）。
 3. `BOOTSTRAP.md`（本ファイル）を削除する（`check-harness.test.mjs` は `_initRequired` 削除と `BOOTSTRAP.md` 削除の一致を検証するため、必ずこのタイミングで削除する）。
 4. `node scripts/sync-ai-rules.mjs` を実行して `AGENTS.md` を生成する。`AGENTS.md` を自動読み込みしない AI エージェント（例: Claude Code における `CLAUDE.md`）を利用する場合は、未作成のときに限り `@AGENTS.md` を参照する1行の入口ファイルを作成する。Skills はクロスエージェント標準の `.agents/skills/` を正とし、個別パス（例: `.claude/skills`）のみ参照するエージェントを使う場合だけシンボリックリンク等で接続する。
-5. `node scripts/check-harness.mjs` と `node --test scripts/check-harness.test.mjs` を実行し、終了コード `0` を確認する。
+5. **チェックポイント検証:** `node scripts/check-harness.mjs` と `node --test scripts/check-harness.test.mjs` を実行し、終了コード `0` を確認する（小規模はそのままステップ3へ連続実行、認証・DB・RBAC 等を含む中規模構成や環境制約が重い場合はここで一度途中コミットして区切ってよい）。
 
 ---
 
 ## ステップ3: アプリ土台スキャフォールディング（連続実行）
 Project Configuration はロックされていないため、人間から「設定確定だけで一度停止してほしい」と指示がない限り、**そのまま連続して以下の初回スキャフォールディング標準要件を実施**し、機能実装前に CI（`harness` → `verify-full`）相当の疎通を確認する（認証・DB・RBAC を含む中規模構成で作業量が多い場合は、ステップ2完了時点で一度区切ってコミットしてから本ステップへ進んでもよい）。
-1. **アプリ初期化・境界構成・`/healthz`・環境変数ひな形:** 選定言語のネイティブ機構（Rust なら Cargo Workspace＋Clippy、TS なら ESLint/Biome＋2口 Public API `index.ts` / `server.ts` 等）で境界と静的品質を強制できる土台を作る。あわせて起動待機・疎通確認用の **`GET /healthz`（`200 OK`）** を標準実装し、環境変数を使う場合は `.env` を読まずに構成を共有できるよう `.env.example`（およびテスト用DB接続方針）を作成する。
+1. **アプリ初期化・境界構成・`/healthz`・環境変数ひな形:** 選定言語のネイティブ機構（Rust なら Cargo Workspace＋Clippy、TS なら ESLint/Biome＋2口 Public API `index.ts` / `server.ts` 等）で境界と静的品質を強制できる土台を作る。また、スライス追加のたびにレイアウト本体やサーバ初期化本体へ編集が集中しないよう、フレームワーク標準の規約自動発見（ファイルベースルーティング等）を優先し、ない場合もルート・ナビ・API マウントは薄いレジストリ配列へ分離しておく。あわせて起動待機・疎通確認用の **`GET /healthz`（`200 OK`）** を標準実装し、環境変数を使う場合は `.env` を読まずに構成を共有できるよう `.env.example`（およびテスト用DB接続方針）を作成する。
 2. **標準スクリプトと単一ランナー登録:** `package.json`（または Makefile / タスクランナー）へ `sync:ai-rules`, `check:ai-rules`, `check:harness`, `verify:task`（`node scripts/verify-task.mjs`）, `verify:full`（`node scripts/verify-full.mjs`）, `test:e2e`, `test:e2e:smoke`（および Web 標準監査有効時は `audit:modern-web` 等）を登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる（多重ネスト回避）。
 3. **UIガードレール・現場拡張チェック・高速結合テスト基盤:**
    - 可視の基礎インタラクティブ要素（`<input type="hidden">` 等の非可視配線要素は除く）の生HTML直書き禁止とデザイントークン強制ルールを設定する。

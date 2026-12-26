@@ -109,15 +109,53 @@ function collectChangedFiles() {
   addAll(modifiedTracked, runGitLines(["diff", "--diff-filter=MDR", "--name-only"]));
   addAll(modifiedTracked, runGitLines(["diff", "--cached", "--diff-filter=MDR", "--name-only"]));
 
+  let usedHeadFallback = false;
   if (files.size === 0 && !baseRef) {
     const hasPrev = runGitLines(["rev-parse", "--verify", "HEAD~1"]);
     if (hasPrev) {
+      usedHeadFallback = true;
       addAll(files, runGitLines(["diff", "--name-only", "HEAD~1..HEAD"]));
       addAll(modifiedTracked, runGitLines(["diff", "--diff-filter=MDR", "--name-only", "HEAD~1..HEAD"]));
     }
   }
 
-  return { changedFiles: [...files].sort(), modifiedTracked };
+  return { changedFiles: [...files].sort(), modifiedTracked, usedHeadFallback };
+}
+
+function hasExistingTestWeakening(file, usedHeadFallback) {
+  if (!fs.existsSync(path.join(ROOT, file))) return true;
+  const diffCmds = [];
+  if (baseRef) {
+    diffCmds.push(["diff", "-U0", `${baseRef}...HEAD`, "--", file]);
+  }
+  if (usedHeadFallback) {
+    diffCmds.push(["diff", "-U0", "HEAD~1..HEAD", "--", file]);
+  } else {
+    diffCmds.push(["diff", "-U0", "--", file]);
+    diffCmds.push(["diff", "--cached", "-U0", "--", file]);
+  }
+  for (const diffArgs of diffCmds) {
+    const diffRes = spawnSync("git", ["-c", "core.quotepath=false", ...diffArgs], {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    if (diffRes.status !== 0) return true;
+    let inHunk = false;
+    for (const line of diffRes.stdout.split(/\r?\n/)) {
+      if (line.startsWith("diff --git ")) {
+        inHunk = false;
+        continue;
+      }
+      if (line.startsWith("@@")) {
+        inHunk = true;
+        continue;
+      }
+      if (inHunk && line.startsWith("-")) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 // Language-agnostic path matchers only; stack-specific manifests/configs/ORM migrations belong in verify.fullTriggerPaths.
@@ -229,7 +267,7 @@ function classifyChanges(changedFiles, config) {
   return { fullReasons, slices: [...sliceSet].sort() };
 }
 
-function printReviewSurface(changedFiles, modifiedTracked, config) {
+function printReviewSurface(changedFiles, modifiedTracked, config, usedHeadFallback = false) {
   if (changedFiles.length === 0) {
     console.log("[verify:task] Review Surface: 変更ファイルなし");
     return;
@@ -293,7 +331,8 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
           }
         }
         return true;
-      })();
+      })() &&
+      hasExistingTestWeakening(file, usedHeadFallback);
 
     if (isSpec) specs.push(file);
     else if (isContractOrSchema) contractsAndData.push(file);
@@ -392,14 +431,21 @@ function executeCommand(name, cmd, stepResults) {
 
   if (res.error) {
     stepResults.push({ name, ok: false, sec: secNum });
-    return { ok: false, sec: secNum, msg: `ステップ '${name}' の起動に失敗しました: ${res.error.message}` };
+    return {
+      ok: false,
+      sec: secNum,
+      exitCode: 1,
+      msg: `ステップ '${name}' の起動に失敗しました: ${res.error.message}`,
+    };
   }
   if (res.status !== 0) {
+    const exitCode = res.status ?? 1;
     stepResults.push({ name, ok: false, sec: secNum });
     return {
       ok: false,
       sec: secNum,
-      msg: `ステップ '${name}' が終了コード ${res.status ?? 1} で失敗しました (${sec}s)`,
+      exitCode,
+      msg: `ステップ '${name}' が終了コード ${exitCode} で失敗しました (${sec}s)`,
       fix: `失敗したコマンドを個別確認してください: ${cmd}`,
     };
   }
@@ -435,8 +481,8 @@ try {
 
 let targetSlices = [];
 if (changedMode) {
-  const { changedFiles, modifiedTracked } = collectChangedFiles();
-  printReviewSurface(changedFiles, modifiedTracked, config);
+  const { changedFiles, modifiedTracked, usedHeadFallback } = collectChangedFiles();
+  printReviewSurface(changedFiles, modifiedTracked, config, usedHeadFallback);
   if (reviewSurfaceOnly) {
     process.exit(0);
   }
@@ -466,6 +512,7 @@ if (changedMode) {
       fullReasons: fullReasons.slice(0, 20),
       slices,
       ok: exitCode === 0,
+      ...(exitCode !== 0 ? { exitCode } : {}),
       totalSec: Number(((Date.now() - escStarted) / 1000).toFixed(2)),
     });
     process.exit(exitCode);
@@ -554,6 +601,7 @@ for (let i = 0; i < steps.length; i++) {
           slices: targetSlices,
           ok: false,
           failedStep: label,
+          exitCode: outcome.exitCode,
           totalSec: Number(((Date.now() - startedAll) / 1000).toFixed(2)),
           steps: stepResults,
         });
@@ -574,6 +622,7 @@ for (let i = 0; i < steps.length; i++) {
         slices: targetSlices,
         ok: false,
         failedStep: name,
+        exitCode: outcome.exitCode,
         totalSec: Number(((Date.now() - startedAll) / 1000).toFixed(2)),
         steps: stepResults,
       });

@@ -11,7 +11,7 @@
 ## 2. Goal + Check 実行規律（Over-Testing 抑止・Outside Validation・Second Round）
 - **Goal + Check で完遂:** 細かな手順確認で中断せず、最終目的（Goal）と検証条件（Check）を確認したうえでエンドツーエンドで完遂する。着手前は `docs/PRODUCT_SPEC.md`・`DESIGN.md`（配置時）・対象/類似スライス・共有領域を確認し既存流儀に合わせる。
 - **検証上限（Over-Testing 抑止）:** 実装中の反復テストは変更対象の最小範囲を1回、完了前に第4章マトリクスの該当コマンドを1回実行する。既に通っているテストの再実行を繰り返さない。
-- **自己採点禁止（Outside Validation）:** 合否は実テスト・E2E・ハーネスの終了コード `0` を根拠とする。大きな機能追加・構造改修・認証/DB変更・UI改修では `.agents/skills/independent-evaluate/SKILL.md` で実装文脈から切り離した独立評価を行う。
+- **自己採点禁止（Outside Validation）:** 合否は実テスト・E2E・ハーネスの終了コード `0` を根拠とする。大きな機能追加・構造改修・認証/DB変更・UI改修では `.agents/skills/independent-evaluate/SKILL.md` で実装文脈から切り離した独立評価を行う。大変更・初回構築時の標準順序: `verify:task --changed`（または `verify:full`）→ `e2e:screenshots`（UI変更時）→ Fresh Boot Smoke（起動/認証/DB/環境変更時）→ `independent-evaluate`（全生素材を一括投入）。
 - **UI Second Round:** UI変更時は1周目で機能・E2E・a11yを通した後、Desktop/Mobile の実スクリーンショットを生素材として評価し、情報階層・余白・`DESIGN.md` トーン整合を引き上げる2周目を行う。
 
 ## 3. アーキテクチャ・仕様・コード不変条件
