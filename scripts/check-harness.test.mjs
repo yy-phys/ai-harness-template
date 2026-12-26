@@ -696,6 +696,11 @@ test("fitness stage: skips when empty, warns on structural/telemetry/co-change t
       "src/shared/domain/money.ts": "export const money = 1;\n",
       "src/shared/domain/time.ts": "export const time = 1;\n",
       "src/shared/util.ts": "export const util = 1;\n",
+      ".ai-rules/20-project-mutable.md": "# Notes <!-- comment -->\n- n1\n- n2\n- n3\n- n4\n- n5\n",
+      ".agents/skills/s1/SKILL.md": "---\nname: s1\ndescription: s1\n---\n",
+      ".agents/skills/s2/SKILL.md": "---\nname: s2\ndescription: s2\n---\n",
+      ".agents/skills/s3/SKILL.md": "---\nname: s3\ndescription: s3\n---\n",
+      ".agents/skills/empty-dir/README.md": "not a skill\n",
     };
     for (const [rel, content] of Object.entries(files)) {
       const abs = path.join(dir, rel);
@@ -763,6 +768,8 @@ test("fitness stage: skips when empty, warns on structural/telemetry/co-change t
       minTelemetryRuns: 5,
       repeatedFailureThreshold: 3,
       maxCoChangeSlices: 3,
+      maxMutableLines: 5,
+      maxSkills: 2,
     };
     fs.writeFileSync(
       path.join(dir, "harness.config.json"),
@@ -782,6 +789,8 @@ test("fitness stage: skips when empty, warns on structural/telemetry/co-change t
     assert.match(warnRes.stdout, /verify:full 昇格率が閾値を超えています/);
     assert.match(warnRes.stdout, /同一の失敗が繰り返されています: check-harness:sdd\(3回\)/);
     assert.match(warnRes.stdout, /ホットスポット/);
+    assert.match(warnRes.stdout, /\.ai-rules\/20-project-mutable\.md が警告閾値を超えています \(6行 > 5行 \/ 上限50行\)/);
+    assert.match(warnRes.stdout, /\.agents\/skills\/ のスキル総数が閾値を超えています \(3個 > 2個\)/);
 
     // failOnWarn: true turns warnings into exit code 1
     fs.writeFileSync(

@@ -60,7 +60,7 @@
 2. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在・E2Eテスト存在（`unitTestRegex` / `e2eTestRegex` は設定駆動。テストを別ルートへ分離するエコシステムでは `sdd.unitTestDir` / `sdd.e2eTestDir` で `<dir>/<slice>` のミラー配置も探索可、`e2eExemptSlices` でUIなしスライスのみ除外可）
 3. **`trace`（`trace: true` または `trace.enabled: true` 時のみ実行）:** 各スライス `SPEC.md` の受け入れ基準（`AC-01`...）とスライス内（および `sdd.unitTestDir` / `sdd.e2eTestDir` 配下）テストファイルに出現する ID の純粋な 1対1 双方向突合（言語構文分岐なし。スキップ禁止はテストランナー／Linter で強制）
 4. **`migration-safety`:** マイグレーションSQL（`migrations/` 等、未作成時は `[SKIP]`）における破壊的DDL（`DROP TABLE`・`DROP COLUMN`・`TRUNCATE`）および後方互換性のない `ALTER TABLE ... ADD COLUMN ... NOT NULL`（`DEFAULT` 未指定）を Fail-Closed でブロック（人間承認済み例外のみ `-- harness-allow: <5文字以上の理由>` で許可）。コード系 ORM マイグレーション採用時は、言語ネイティブ機構または `scripts/project-checks/*` で補完する。
-5. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** 言語非依存の構造健全性・進化トリガーを計測する。対象はスライス数・スライス内ファイル数・単一ファイル行数・共有領域比率（絶対パス重複排除）・`.harness/metrics.jsonl`（検証遅延・`verify:full` 昇格率・同一失敗の反復）・Git 直近コミットの複数スライス同時変更ホットスポット。
+5. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** 言語非依存の構造健全性・進化トリガーを計測する。対象はスライス数・スライス内ファイル数・単一ファイル行数・共有領域比率（絶対パス重複排除）・`.harness/metrics.jsonl`（検証遅延・`verify:full` 昇格率・同一失敗の反復）・Git 直近コミットの複数スライス同時変更ホットスポット・`.ai-rules/20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）。
 6. **`custom`（現場拡張 Fail-Closed スロット）:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。テンプレート・CSSトークン・認可ラッパー等の固有チェックを最小の単体テスト付きで運用する。
 
 ### 生データ観測・自律昇格・定期剪定の進化サイクル

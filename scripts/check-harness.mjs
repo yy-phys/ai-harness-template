@@ -212,6 +212,8 @@ const CONFIG_SCHEMA = {
       minTelemetryRuns: ["number (>=1)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 1],
       repeatedFailureThreshold: ["number (>=2)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 2],
       maxCoChangeSlices: ["number (>=2)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 2],
+      maxMutableLines: ["number", isPositiveNumber],
+      maxSkills: ["number", isPositiveNumber],
     },
     telemetry: {
       enabled: ["boolean", (v) => typeof v === "boolean"],
@@ -803,11 +805,19 @@ function checkFitness(config) {
       : 3;
   const maxCoChangeSlices =
     isPositiveNumber(opts.maxCoChangeSlices) && opts.maxCoChangeSlices >= 2 ? opts.maxCoChangeSlices : 3;
+  const maxMutableLines = isPositiveNumber(opts.maxMutableLines) ? opts.maxMutableLines : 35;
+  const maxSkills = isPositiveNumber(opts.maxSkills) ? opts.maxSkills : 10;
 
   const slices = listSlices(config);
   const telemetry = readTelemetry(config);
+  const mutablePath = path.join(ROOT, ".ai-rules/20-project-mutable.md");
+  const mutableExists = fs.existsSync(mutablePath);
+  const skillsDir = path.join(ROOT, ".agents/skills");
+  const skillCount = listSubdirs(skillsDir).filter((name) =>
+    fs.existsSync(path.join(skillsDir, name, "SKILL.md"))
+  ).length;
 
-  if (slices.length === 0 && !telemetry.exists) {
+  if (slices.length === 0 && !telemetry.exists && !mutableExists && skillCount === 0) {
     return { violations: [], warnings: [], skipped: "計測対象のスライスおよびテレメトリが未作成のためスキップ" };
   }
 
@@ -1018,6 +1028,30 @@ function checkFitness(config) {
         });
       }
     }
+  }
+
+  // 7. 剪定センサー（20-project-mutable.md 行数 / .agents/skills/ 総数）
+  if (mutableExists) {
+    const rawMutable = fs
+      .readFileSync(mutablePath, "utf8")
+      .replace(/\r\n/g, "\n")
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    const mutableLines = rawMutable ? rawMutable.split("\n").length : 0;
+    if (mutableLines > maxMutableLines) {
+      findings.push({
+        msg: `.ai-rules/20-project-mutable.md が警告閾値を超えています (${mutableLines}行 > ${maxMutableLines}行 / 上限50行)`,
+        fix: ".agents/skills/harness-evolution/SKILL.md に従い、再発項目を Linter / scripts/project-checks/* へ機械化昇格し、不要メモを剪定してください",
+      });
+    }
+  }
+
+  if (skillCount > maxSkills) {
+    findings.push({
+      msg: `.agents/skills/ のスキル総数が閾値を超えています (${skillCount}個 > ${maxSkills}個)`,
+      fix: ".agents/skills/harness-evolution/SKILL.md に従い、完了済み Temporary Skill の削除や Project Skill の統合を行ってください",
+    });
   }
 
   if (failOnWarn) {
