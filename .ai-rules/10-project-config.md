@@ -38,4 +38,4 @@
 - **事前承認が必要な操作:** {{PRE_APPROVAL_OPERATIONS}}
 - **許可ローカルDBコマンド:** {{ALLOWED_LOCAL_DB_COMMANDS}}
 - **Git運用:** {{GIT_POLICY}}
-- **エラー形式・固有方針:** {{ERROR_FORMAT_AND_PROJECT_POLICY}}
+- **エラー形式・設計方針（推奨デフォルト: 振る舞いを持たない型付きプレーンデータ＋純粋関数・不変更新、外部境界でのスキーマ検証、中核状態遷移は単一の更新入口へ集約）:** {{ERROR_FORMAT_AND_PROJECT_POLICY}}
