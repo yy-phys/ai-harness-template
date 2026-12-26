@@ -1,7 +1,7 @@
 <!-- INIT_REQUIRED -->
 # プロジェクト設定（Project Configuration）
 
-> 本ファイルはプロジェクト固有の確定設定を定義する。変更時は `00` の規定に従い「変更理由・影響範囲・ロールバック方針」を合意のうえ更新し、`node scripts/sync-ai-rules.mjs` で `AGENTS.md` へ同期する。
+> 本ファイルはプロジェクト固有の確定設定を定義する。ラチェット原則に従い、制約強化方向の追加・調整は自律反映（Review Surface で可視化）できるが、技術スタック変更・制約緩和・CIゲート変更は `00` に従い「変更理由・影響範囲・ロールバック方針」を事前合意のうえ更新する。変更後は `node scripts/sync-ai-rules.mjs` で `AGENTS.md` へ同期する。
 
 ## 環境・依存
 - **技術スタック:** {{TECH_STACK}}
@@ -14,6 +14,7 @@
 - **共有ドメイン領域:** {{SHARED_DOMAIN_DIR}}
 - **共有UI・デザイントークン領域:** {{SHARED_UI_AND_THEME_DIR}}
 - **共有UIカタログ:** {{SHARED_UI_CATALOG_PATH}}
+- **Skills 配置先（標準）:** `.agents/skills/`（Core 3本＋Project/Temporary Skills、総数目安5〜10個以内）
 - **編集禁止領域:** {{READONLY_PATHS}}
 
 ## Web標準・UIガードレール
@@ -30,7 +31,7 @@
 
 ## 検証コマンド（単一Nodeプロセス直列ランナー）
 - 各ステップの実コマンドは `harness.config.json` の `verify` を唯一の真実とする（確認は `--dry-run`、変更面分類は `--review-surface`）。
-- `check:harness`: `node scripts/check-harness.mjs`（部分: `--only=<stage>`、全件: `--all`）
+- `check:harness`: `node scripts/check-harness.mjs`（部分: `--only=<stage>`、全件: `--all`、構造適性のみ: `--only=fitness`）
 - `verify:task`: `node scripts/verify-task.mjs [slice | --changed]` ／ `verify:full`: `node scripts/verify-full.mjs`
 
 ## 運用・安全境界

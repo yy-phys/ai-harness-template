@@ -77,6 +77,15 @@ test("config validation: rejects unknown keys and wrong types fail-closed", () =
           unknownBoundaryKey: true,
         },
       }),
+      fitness: {
+        enabled: true,
+        maxSharedRatio: 1.5,
+        unknownFitnessKey: true,
+      },
+      telemetry: {
+        enabled: "yes",
+        unknownTelemetryKey: true,
+      },
       unknownTopKey: true,
     }),
   });
@@ -85,6 +94,21 @@ test("config validation: rejects unknown keys and wrong types fail-closed", () =
     assert.equal(res.status, 1);
     assert.match(res.stderr, /未知のキー 'unknownTopKey'/);
     assert.match(res.stderr, /'boundary' に未知のキー 'unknownBoundaryKey'/);
+    assert.match(res.stderr, /'fitness\.maxSharedRatio'/);
+    assert.match(res.stderr, /'fitness' に未知のキー 'unknownFitnessKey'/);
+    assert.match(res.stderr, /'telemetry\.enabled'/);
+    assert.match(res.stderr, /'telemetry' に未知のキー 'unknownTelemetryKey'/);
+
+    // Boolean shorthand is accepted for fitness & telemetry
+    fs.writeFileSync(
+      path.join(dir, "harness.config.json"),
+      JSON.stringify({ ...baseConfig(), fitness: false, telemetry: false }),
+      "utf8"
+    );
+    const shortRes = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(shortRes.status, 0, shortRes.stderr);
+    assert.match(shortRes.stdout, /\[SKIP\] fitness:/);
+    assert.equal(fs.existsSync(path.join(dir, ".harness/metrics.jsonl")), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -417,15 +441,15 @@ test("verify-task & verify-full: serial execution, {slice}, skipIfE2eExempt, ful
   }
 });
 
-test("pre-commit: blocks Core Rules edits/renames while allowing Project Config with notice and running harness", () => {
+test("pre-commit: blocks Core Rules edits/renames while allowing Project Config & Project Skills with notice", () => {
   const repoRoot = path.resolve(SCRIPT_DIR, "..");
   const dir = createWorkspace({
     ".ai-rules/00-core-immutable.md": "# Core\n- rule\n",
     ".ai-rules/10-project-config.md": "# Config\n- stack\n",
     ".ai-rules/20-project-mutable.md": "# Mutable\n- note\n",
+    ".agents/skills/independent-evaluate/SKILL.md": "---\nname: independent-evaluate\ndescription: eval\n---\n",
     "docs/PRODUCT_SPEC.md": "# Product\n- overview\n",
     "DESIGN.md": "# Design\n- minimal\n",
-    "docs/AI_DEV_PLAYBOOK.md": "# Playbook\n",
     "harness.config.json": JSON.stringify(baseConfig()),
     ".github/workflows/ci.yml": "name: CI\n",
     "README.md": "# App\n",
@@ -461,6 +485,17 @@ test("pre-commit: blocks Core Rules edits/renames while allowing Project Config 
     assert.equal(cfgRes.status, 0, cfgRes.stderr);
     assert.match(cfgRes.stderr, /NOTICE: Project Configuration file\(s\) modified/);
 
+    // Adding a Project Skill is allowed without blocking
+    fs.mkdirSync(path.join(dir, ".agents/skills/my-custom-skill"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, ".agents/skills/my-custom-skill/SKILL.md"),
+      "---\nname: my-custom-skill\ndescription: custom\n---\n",
+      "utf8"
+    );
+    assert.equal(git(["add", ".agents/skills/my-custom-skill/SKILL.md"]).status, 0);
+    const skillRes = git(["commit", "-m", "feat: add project skill"]);
+    assert.equal(skillRes.status, 0, skillRes.stderr);
+
     fs.writeFileSync(path.join(dir, ".ai-rules/00-core-immutable.md"), "# Core\n- tampered\n", "utf8");
     assert.equal(runNode(path.join(dir, "scripts/sync-ai-rules.mjs"), dir).status, 0);
     assert.equal(git(["add", ".ai-rules/00-core-immutable.md", "AGENTS.md"]).status, 0);
@@ -469,10 +504,13 @@ test("pre-commit: blocks Core Rules edits/renames while allowing Project Config 
     assert.match(coreRes.stderr, /Direct modification of Core Rules \/ harness file\(s\) is blocked/);
     assert.equal(git(["reset", "--hard", "HEAD"]).status, 0);
 
-    assert.equal(git(["mv", "docs/AI_DEV_PLAYBOOK.md", "docs/MOVED.md"]).status, 0);
-    const renameRes = git(["commit", "-m", "chore: rename core"]);
+    assert.equal(
+      git(["mv", ".agents/skills/independent-evaluate/SKILL.md", ".agents/skills/MOVED.md"]).status,
+      0
+    );
+    const renameRes = git(["commit", "-m", "chore: rename core skill"]);
     assert.equal(renameRes.status, 1);
-    assert.match(renameRes.stderr, /docs\/AI_DEV_PLAYBOOK\.md/);
+    assert.match(renameRes.stderr, /\.agents\/skills\/independent-evaluate\/SKILL\.md/);
     assert.equal(git(["reset", "--hard", "HEAD"]).status, 0);
 
     fs.writeFileSync(path.join(dir, ".ai-rules/00-core-immutable.md"), "# Core\n- intentional\n", "utf8");
@@ -534,6 +572,18 @@ test("template integrity: harness.config.json, pre-commit syntax, and Core Rules
   assert.deepEqual(coreDocList, preCommitList, "00-core-immutable.md Core Rules list must match .githooks/pre-commit");
 
   if (bootstrapExists) {
+    assert.equal(
+      fs.existsSync(path.join(repoRoot, "docs/AI_DEV_PLAYBOOK.md")),
+      false,
+      "docs/AI_DEV_PLAYBOOK.md must be removed"
+    );
+    for (const skillName of ["architecture-evolution", "harness-evolution", "independent-evaluate"]) {
+      const skillPath = path.join(repoRoot, ".agents/skills", skillName, "SKILL.md");
+      assert.ok(fs.existsSync(skillPath), `Core Skill ${skillName} must exist`);
+      const skillText = fs.readFileSync(skillPath, "utf8");
+      assert.match(skillText, /^---\r?\n[\s\S]*?\bname:\s*\S+[\s\S]*?\bdescription:\s*\S+[\s\S]*?\r?\n---/);
+    }
+
     const bootstrapList = extractBackticksOnLine(
       path.join(repoRoot, "BOOTSTRAP.md"),
       /編集禁止（Core Rules）:/
@@ -616,6 +666,196 @@ test("sdd, trace, and verify-task: support separated unitTestDir/e2eTestDir and 
     const syncedRes = runNode(VERIFY_TASK, dir, ["--review-surface"]);
     assert.equal(syncedRes.status, 0, syncedRes.stderr);
     assert.match(syncedRes.stdout, /仕様未変更の既存テスト変更 \(0\): なし/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fitness stage: skips when empty, warns on structural/telemetry/co-change thresholds, and fails when failOnWarn=true", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify(baseConfig()),
+  });
+  try {
+    const skipRes = runNode(CHECK_HARNESS, dir, ["--only=fitness"], );
+    assert.equal(skipRes.status, 0, skipRes.stderr);
+    assert.match(skipRes.stdout, /\[SKIP\] fitness:/);
+
+    // Build 3 slices + shared files (deduplicated across sharedDir, sharedUiDir, sharedDomainDir)
+    const files = {
+      "src/features/alpha/SPEC.md": "# alpha\n",
+      "src/features/alpha/a1.ts": Array.from({ length: 12 }, (_, i) => `export const a${i} = ${i};`).join("\n"),
+      "src/features/alpha/a2.ts": "export const a = 2;\n",
+      "src/features/beta/SPEC.md": "# beta\n",
+      "src/features/beta/b1.ts": "export const b = 1;\n",
+      "src/features/beta/b2.ts": "export const b = 2;\n",
+      "src/features/gamma/SPEC.md": "# gamma\n",
+      "src/features/gamma/c1.ts": "export const c = 1;\n",
+      "src/features/gamma/c2.ts": "export const c = 2;\n",
+      "src/shared/ui/btn.ts": "export const btn = 1;\n",
+      "src/shared/ui/card.ts": "export const card = 1;\n",
+      "src/shared/domain/money.ts": "export const money = 1;\n",
+      "src/shared/domain/time.ts": "export const time = 1;\n",
+      "src/shared/util.ts": "export const util = 1;\n",
+    };
+    for (const [rel, content] of Object.entries(files)) {
+      const abs = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content, "utf8");
+    }
+
+    // Seed telemetry triggering task latency, full latency, escalation rate, and repeated failure
+    const metricEntries = [
+      ...Array.from({ length: 5 }, () => ({
+        tool: "verify-task",
+        mode: "changed",
+        escalated: false,
+        totalSec: 75,
+        ok: true,
+      })),
+      ...Array.from({ length: 5 }, () => ({
+        tool: "verify-task",
+        mode: "changed",
+        escalated: true,
+        fullReasons: ["src/shared/ui/btn.ts"],
+        totalSec: 20,
+        ok: true,
+      })),
+      ...Array.from({ length: 5 }, () => ({
+        tool: "verify-full",
+        totalSec: 210,
+        ok: true,
+      })),
+      { tool: "check-harness", ok: false, failedStages: ["sdd"] },
+      { tool: "check-harness", ok: false, failedStages: ["sdd"] },
+      { tool: "check-harness", ok: false, failedStages: ["sdd"] },
+    ];
+    fs.mkdirSync(path.join(dir, ".harness"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, ".harness/metrics.jsonl"),
+      metricEntries.map((e) => JSON.stringify(e)).join("\n") + "\n",
+      "utf8"
+    );
+
+    // Seed git history with 3 co-change commits touching 3 slices
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    for (let i = 1; i <= 3; i++) {
+      fs.appendFileSync(path.join(dir, "src/features/alpha/a2.ts"), `// c${i}\n`, "utf8");
+      fs.appendFileSync(path.join(dir, "src/features/beta/b2.ts"), `// c${i}\n`, "utf8");
+      fs.appendFileSync(path.join(dir, "src/features/gamma/c2.ts"), `// c${i}\n`, "utf8");
+      assert.equal(git(["add", "-A"]).status, 0);
+      assert.equal(git(["commit", "-m", `cochange ${i}`]).status, 0);
+    }
+
+    const fitnessCfg = {
+      enabled: true,
+      maxSlices: 2,
+      maxFilesPerSlice: 1,
+      maxFileLines: 10,
+      maxSharedRatio: 0.4,
+      maxVerifyTaskSec: 60,
+      maxVerifyFullSec: 180,
+      maxFullEscalationRate: 0.5,
+      minTelemetryRuns: 5,
+      repeatedFailureThreshold: 3,
+      maxCoChangeSlices: 3,
+    };
+    fs.writeFileSync(
+      path.join(dir, "harness.config.json"),
+      JSON.stringify({ ...baseConfig(), fitness: fitnessCfg, telemetry: { enabled: false } }),
+      "utf8"
+    );
+
+    const warnRes = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(warnRes.status, 0, warnRes.stderr);
+    assert.match(warnRes.stdout, /\[WARN\] stage: fitness/);
+    assert.match(warnRes.stdout, /スライス数が閾値を超えています/);
+    assert.match(warnRes.stdout, /ファイル数が閾値を超えています/);
+    assert.match(warnRes.stdout, /単一ファイル行数が閾値/);
+    assert.match(warnRes.stdout, /共有領域のファイル比率が高くなっています \(45\.5%/);
+    assert.match(warnRes.stdout, /verify:task が遅延しています/);
+    assert.match(warnRes.stdout, /verify:full が遅延しています/);
+    assert.match(warnRes.stdout, /verify:full 昇格率が閾値を超えています/);
+    assert.match(warnRes.stdout, /同一の失敗が繰り返されています: check-harness:sdd\(3回\)/);
+    assert.match(warnRes.stdout, /ホットスポット/);
+
+    // failOnWarn: true turns warnings into exit code 1
+    fs.writeFileSync(
+      path.join(dir, "harness.config.json"),
+      JSON.stringify({
+        ...baseConfig(),
+        fitness: { ...fitnessCfg, failOnWarn: true },
+        telemetry: { enabled: false },
+      }),
+      "utf8"
+    );
+    const failRes = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stderr, /\[FAIL\] stage: fitness/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("telemetry & review-surface: records metrics JSONL with trimming, skips dry-run/disabled, classifies skills without escalating", () => {
+  const dir = createWorkspace({
+    "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
+    "src/features/tasks/SPEC.md": "# tasks\n",
+    "src/features/tasks/tasks.ts": "export const ok = true;\n",
+    "src/features/tasks/tasks.test.ts": "// unit\n",
+    "src/features/tasks/tasks.e2e.ts": "// e2e\n",
+    ".agents/skills/custom-flow/SKILL.md": "---\nname: custom-flow\ndescription: flow\n---\n",
+    "harness.config.json": JSON.stringify({
+      ...baseConfig({
+        verify: {
+          fullTriggerPaths: [],
+          task: [{ name: "unit", cmd: `${process.execPath} -e "process.exit(0)"` }],
+          full: [{ name: "full-step", cmd: `${process.execPath} -e "process.exit(0)"` }],
+        },
+      }),
+      telemetry: { enabled: true, maxEntries: 3 },
+    }),
+  });
+  try {
+    const metricsPath = path.join(dir, ".harness/metrics.jsonl");
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "init"]).status, 0);
+
+    // 1. --dry-run and --review-surface do NOT create metrics.jsonl
+    assert.equal(runNode(VERIFY_TASK, dir, ["--dry-run"]).status, 0);
+    assert.equal(runNode(VERIFY_TASK, dir, ["--review-surface"]).status, 0);
+    assert.equal(fs.existsSync(metricsPath), false);
+
+    // 2. Editing a Project Skill shows up in Review Surface under 認可・設定・ガード without escalating verify:full
+    fs.appendFileSync(path.join(dir, ".agents/skills/custom-flow/SKILL.md"), "\n# updated\n", "utf8");
+    const skillRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(skillRes.status, 0, skillRes.stderr);
+    assert.match(skillRes.stdout, /認可・設定・ガード \(1\): \.agents\/skills\/custom-flow\/SKILL\.md/);
+    assert.doesNotMatch(skillRes.stdout, /verify:full へ昇格/);
+
+    // 3. Running verify-full, check-harness, and escalated verify-task records & trims to maxEntries=3
+    assert.equal(runNode(VERIFY_FULL, dir).status, 0);
+    assert.equal(runNode(CHECK_HARNESS, dir, ["--only=sdd"]).status, 0);
+    fs.appendFileSync(path.join(dir, "docs/PRODUCT_SPEC.md"), "- rule 2\n", "utf8");
+    assert.equal(runNode(VERIFY_TASK, dir, ["--changed"]).status, 0);
+
+    const lines = fs.readFileSync(metricsPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines.length, 3, `expected trimmed length 3, got ${lines.length}`);
+    assert.equal(lines[0].tool, "check-harness");
+    assert.equal(lines[1].tool, "verify-full");
+    assert.equal(lines[2].tool, "verify-task");
+    assert.equal(lines[2].escalated, true);
+    assert.deepEqual(lines[2].fullReasons, ["docs/PRODUCT_SPEC.md"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

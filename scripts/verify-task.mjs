@@ -26,6 +26,29 @@ const normalizeRelPath = (p) => p.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").
 const isConfigured = (val) =>
   typeof val === "string" && val.trim().length > 0 && val.trim() !== "該当なし" && !PLACEHOLDER_RE.test(val);
 
+function appendMetric(config, entry) {
+  if (dryRun || reviewSurfaceOnly || process.env.HARNESS_NO_TELEMETRY === "1") return;
+  const t = config?.telemetry;
+  if (t === false || (t && typeof t === "object" && t.enabled === false)) return;
+  const relPath =
+    t && typeof t === "object" && isConfigured(t.path) ? normalizeRelPath(t.path) : ".harness/metrics.jsonl";
+  const maxEntries =
+    t && typeof t === "object" && typeof t.maxEntries === "number" && Number.isFinite(t.maxEntries) && t.maxEntries > 0
+      ? Math.floor(t.maxEntries)
+      : 500;
+  try {
+    const absPath = path.join(ROOT, relPath);
+    fs.mkdirSync(path.dirname(absPath), { recursive: true });
+    fs.appendFileSync(absPath, `${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`, "utf8");
+    const lines = fs.readFileSync(absPath, "utf8").split("\n").filter(Boolean);
+    if (lines.length > maxEntries) {
+      fs.writeFileSync(absPath, `${lines.slice(-maxEntries).join("\n")}\n`, "utf8");
+    }
+  } catch {
+    // Telemetry must never break verification
+  }
+}
+
 function fail(msg, fix) {
   console.error(`[verify:task] FAIL: ${msg}`);
   if (fix) console.error(`  [FIX] ${fix}`);
@@ -233,6 +256,7 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
       configExact.has(file) ||
       configuredTriggers.some((p) => matchesPathPrefix(file, p)) ||
       file.startsWith(".ai-rules/") ||
+      file.startsWith(".agents/skills/") ||
       file.startsWith(".github/") ||
       file.startsWith("scripts/");
     const sliceRootPrefixes = getSliceRoots(config).map((d) => `${d}/`);
@@ -326,10 +350,10 @@ function printReviewSurface(changedFiles, modifiedTracked, config) {
   }
 }
 
-function executeCommand(name, cmd) {
+function executeCommand(name, cmd, stepResults) {
   if (dryRun) {
     console.log(`[DRY-RUN] [${name}] ${cmd}`);
-    return;
+    return { ok: true, sec: 0 };
   }
   console.log(`\n[RUN] [${name}] ${cmd}`);
   const started = Date.now();
@@ -339,18 +363,25 @@ function executeCommand(name, cmd) {
     stdio: "inherit",
     env: { ...process.env, HARNESS_ROOT: ROOT },
   });
-  const sec = ((Date.now() - started) / 1000).toFixed(1);
+  const secNum = Number(((Date.now() - started) / 1000).toFixed(2));
+  const sec = secNum.toFixed(1);
 
   if (res.error) {
-    fail(`ステップ '${name}' の起動に失敗しました: ${res.error.message}`);
+    stepResults.push({ name, ok: false, sec: secNum });
+    return { ok: false, sec: secNum, msg: `ステップ '${name}' の起動に失敗しました: ${res.error.message}` };
   }
   if (res.status !== 0) {
-    fail(
-      `ステップ '${name}' が終了コード ${res.status ?? 1} で失敗しました (${sec}s)`,
-      `失敗したコマンドを個別確認してください: ${cmd}`
-    );
+    stepResults.push({ name, ok: false, sec: secNum });
+    return {
+      ok: false,
+      sec: secNum,
+      msg: `ステップ '${name}' が終了コード ${res.status ?? 1} で失敗しました (${sec}s)`,
+      fix: `失敗したコマンドを個別確認してください: ${cmd}`,
+    };
   }
+  stepResults.push({ name, ok: true, sec: secNum });
   console.log(`[PASS] [${name}] (${sec}s)`);
+  return { ok: true, sec: secNum };
 }
 
 if (changedMode && explicitSlice !== null) {
@@ -388,6 +419,7 @@ if (changedMode) {
   const { fullReasons, slices } = classifyChanges(changedFiles, config);
 
   if (fullReasons.length > 0) {
+    const escStarted = Date.now();
     console.log("[verify:task] --changed: 全体検証対象の変更を検知したため verify:full へ昇格します:");
     for (const f of fullReasons) {
       console.log(`  - ${f}`);
@@ -400,7 +432,17 @@ if (changedMode) {
       stdio: "inherit",
       env: { ...process.env, HARNESS_ROOT: ROOT },
     });
-    process.exit(res.status ?? 1);
+    const exitCode = res.status ?? 1;
+    appendMetric(config, {
+      tool: "verify-task",
+      mode: "changed",
+      escalated: true,
+      fullReasons: fullReasons.slice(0, 20),
+      slices,
+      ok: exitCode === 0,
+      totalSec: Number(((Date.now() - escStarted) / 1000).toFixed(2)),
+    });
+    process.exit(exitCode);
   }
 
   targetSlices = slices;
@@ -433,6 +475,8 @@ if (!Array.isArray(steps) || steps.length === 0) {
 const e2eExemptSlices = new Set(Array.isArray(config.sdd?.e2eExemptSlices) ? config.sdd.e2eExemptSlices : []);
 
 const startedAll = Date.now();
+const stepResults = [];
+const runMode = changedMode ? "changed" : explicitSlice !== null ? "slice" : "default";
 console.log(
   `[verify:task] Start${targetSlices.length > 0 ? ` (slice: ${targetSlices.join(", ")})` : " (all/default)"}${dryRun ? " [dry-run]" : ""}`
 );
@@ -471,16 +515,51 @@ for (let i = 0; i < steps.length; i++) {
         console.log(`[SKIP] ${label} (sdd.e2eExemptSlices)`);
         continue;
       }
-      executeCommand(label, cmdText.replaceAll("{slice}", slice));
+      const outcome = executeCommand(label, cmdText.replaceAll("{slice}", slice), stepResults);
+      if (!outcome.ok) {
+        appendMetric(config, {
+          tool: "verify-task",
+          mode: runMode,
+          escalated: false,
+          slices: targetSlices,
+          ok: false,
+          failedStep: label,
+          totalSec: Number(((Date.now() - startedAll) / 1000).toFixed(2)),
+          steps: stepResults,
+        });
+        fail(outcome.msg, outcome.fix);
+      }
     }
   } else {
     if (skipIfE2eExempt && hasTargets && targetSlices.every((slice) => e2eExemptSlices.has(slice))) {
       console.log(`[SKIP] ${name} (sdd.e2eExemptSlices)`);
       continue;
     }
-    executeCommand(name, cmdText);
+    const outcome = executeCommand(name, cmdText, stepResults);
+    if (!outcome.ok) {
+      appendMetric(config, {
+        tool: "verify-task",
+        mode: runMode,
+        escalated: false,
+        slices: targetSlices,
+        ok: false,
+        failedStep: name,
+        totalSec: Number(((Date.now() - startedAll) / 1000).toFixed(2)),
+        steps: stepResults,
+      });
+      fail(outcome.msg, outcome.fix);
+    }
   }
 }
 
-const totalSec = ((Date.now() - startedAll) / 1000).toFixed(1);
-console.log(`\n[verify:task] All steps passed (${totalSec}s).`);
+const totalSecNum = Number(((Date.now() - startedAll) / 1000).toFixed(2));
+appendMetric(config, {
+  tool: "verify-task",
+  mode: runMode,
+  escalated: false,
+  slices: targetSlices,
+  ok: true,
+  totalSec: totalSecNum,
+  steps: stepResults,
+});
+console.log(`\n[verify:task] All steps passed (${totalSecNum.toFixed(1)}s).`);

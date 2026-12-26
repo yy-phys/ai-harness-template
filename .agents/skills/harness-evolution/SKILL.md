@@ -1,0 +1,43 @@
+---
+name: harness-evolution
+description: 実行メトリクス（.harness/metrics.jsonl）や学習メモ（20-project-mutable.md）から再発する失敗を機械チェックへ自律昇格させ、モデル進化や構成変化で不要になったルール・チェック・Temporary Skill を剪定（Pruning）する。
+---
+
+# Harness Evolution & Pruning（Core Skill・原則固定）
+
+## 目的（Goal）
+ハーネスを「足し算だけの重荷」にせず、**再発失敗の機械化（昇格）**と**不要な足場の削除（剪定）**の両輪で常に軽く高精度に保ち続ける。
+
+## 起動条件
+- `.harness/metrics.jsonl` で同一の失敗ステップ・ステージが反復したとき
+- `.ai-rules/20-project-mutable.md` が 35 行を超えたとき（上限 50 行に近づいたとき）
+- AIモデルの更新時、主要依存・FW更新時、またはマイルストーンごとの定期監査
+
+## 最初に読む生素材（要約ではなく一次情報）
+1. `.harness/metrics.jsonl`（存在時）— 失敗頻度、失敗ステージ/ステップ、所要時間、`harness-allow` 件数
+2. `.ai-rules/20-project-mutable.md` — 記録済みの罠・回避策
+3. `harness.config.json`（`customChecks`・`verify`・`fitness`・`trace`）と `scripts/project-checks/*`
+4. `.agents/skills/` 配下の全 Skill と区分（Core / Project / Temporary）
+
+## Track A: 自律昇格（足し算 / ラチェット強化・事前停止不要）
+1. 2回以上再発する失敗・機械判定できる規約を特定する。
+2. **言語ネイティブ Linter / コンパイラ / テストランナー設定**を第一選択にする。
+3. ネイティブ機構で見ない層（テンプレート・CSSトークン・認可ラッパー・コード系マイグレーション・Write所有権等）のみ `scripts/project-checks/<name>.mjs` を追加し、サイレントな壊れを防ぐ**最小単体テスト（1〜2件）**を併設して `harness.config.json` の `customChecks` へ登録する。
+4. 機械化できた項目を `.ai-rules/20-project-mutable.md` から削除（卒業）し、`node scripts/sync-ai-rules.mjs` を実行する。
+5. 繰り返し発生する専門ワークフローは **Project Skill**（`.agents/skills/<name>/SKILL.md`）へ、移行期間中だけの手順は卒業条件付きの **Temporary Skill** へ切り出す（総数目安: 5〜10個以内）。
+
+## Track B: 定期剪定（引き算 / Pruning）
+- **自律整理可:**
+  - モデル進化や構成変更で再現しなくなった `20-project-mutable.md` の古いメモ
+  - 卒業条件を満たした **Temporary Skill** や、陳腐化・統合可能な **Project Skill**
+  - 不要になった `harness-allow` 例外コメント
+- **人間承認が必要（ラチェット原則）:**
+  - 既存の `scripts/project-checks/*`、`customChecks`、Linter ルール、CI ゲートの**削除・緩和**
+  - Core Rules / Core Skills の改訂（モデル進化で足場を削る場合を含む）
+  - 削除・緩和を提案するときは、**対象ルールが不要である根拠（直近メトリクス・検証結果）と戻し方**を提示する。
+
+## 完了条件（Check）
+1. `node --test scripts/check-harness.test.mjs` が終了コード `0` で通過。
+2. `scripts/project-checks/*` を追加・変更した場合、その最小単体テストが通過。
+3. `node scripts/check-harness.mjs --all` が終了コード `0` で通過。
+4. 昇格した項目・卒業削除したメモ/Skill・人間承認待ちの緩和候補を簡潔に一覧報告する。

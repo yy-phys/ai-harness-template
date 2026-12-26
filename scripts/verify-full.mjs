@@ -14,6 +14,33 @@ const ROOT = path.resolve(
 const CONFIG_PATH = path.join(ROOT, "harness.config.json");
 const PLACEHOLDER_RE = /\{\{[A-Z0-9_]+\}\}/;
 
+const normalizeRelPath = (p) => p.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+const isConfigured = (val) =>
+  typeof val === "string" && val.trim().length > 0 && val.trim() !== "該当なし" && !PLACEHOLDER_RE.test(val);
+
+function appendMetric(config, entry) {
+  if (dryRun || process.env.HARNESS_NO_TELEMETRY === "1") return;
+  const t = config?.telemetry;
+  if (t === false || (t && typeof t === "object" && t.enabled === false)) return;
+  const relPath =
+    t && typeof t === "object" && isConfigured(t.path) ? normalizeRelPath(t.path) : ".harness/metrics.jsonl";
+  const maxEntries =
+    t && typeof t === "object" && typeof t.maxEntries === "number" && Number.isFinite(t.maxEntries) && t.maxEntries > 0
+      ? Math.floor(t.maxEntries)
+      : 500;
+  try {
+    const absPath = path.join(ROOT, relPath);
+    fs.mkdirSync(path.dirname(absPath), { recursive: true });
+    fs.appendFileSync(absPath, `${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`, "utf8");
+    const lines = fs.readFileSync(absPath, "utf8").split("\n").filter(Boolean);
+    if (lines.length > maxEntries) {
+      fs.writeFileSync(absPath, `${lines.slice(-maxEntries).join("\n")}\n`, "utf8");
+    }
+  } catch {
+    // Telemetry must never break verification
+  }
+}
+
 function fail(msg, fix) {
   console.error(`[verify:full] FAIL: ${msg}`);
   if (fix) console.error(`  [FIX] ${fix}`);
@@ -43,6 +70,7 @@ if (!Array.isArray(steps) || steps.length === 0) {
 }
 
 const startedAll = Date.now();
+const stepResults = [];
 console.log(`[verify:full] Start${dryRun ? " [dry-run]" : ""}`);
 
 for (let i = 0; i < steps.length; i++) {
@@ -76,19 +104,44 @@ for (let i = 0; i < steps.length; i++) {
     stdio: "inherit",
     env: { ...process.env, HARNESS_ROOT: ROOT },
   });
-  const sec = ((Date.now() - started) / 1000).toFixed(1);
+  const secNum = Number(((Date.now() - started) / 1000).toFixed(2));
+  const sec = secNum.toFixed(1);
 
   if (res.error) {
+    stepResults.push({ name, ok: false, sec: secNum });
+    appendMetric(config, {
+      tool: "verify-full",
+      ok: false,
+      failedStep: name,
+      totalSec: Number(((Date.now() - startedAll) / 1000).toFixed(2)),
+      steps: stepResults,
+    });
     fail(`ステップ '${name}' の起動に失敗しました: ${res.error.message}`);
   }
   if (res.status !== 0) {
+    stepResults.push({ name, ok: false, sec: secNum });
+    appendMetric(config, {
+      tool: "verify-full",
+      ok: false,
+      failedStep: name,
+      totalSec: Number(((Date.now() - startedAll) / 1000).toFixed(2)),
+      steps: stepResults,
+    });
     fail(
       `ステップ '${name}' が終了コード ${res.status ?? 1} で失敗しました (${sec}s)`,
       `失敗したコマンドを個別確認してください: ${cmdText}`
     );
   }
+  stepResults.push({ name, ok: true, sec: secNum });
   console.log(`[PASS] [${name}] (${sec}s)`);
 }
 
-const totalSec = ((Date.now() - startedAll) / 1000).toFixed(1);
+const totalSecNum = Number(((Date.now() - startedAll) / 1000).toFixed(2));
+appendMetric(config, {
+  tool: "verify-full",
+  ok: true,
+  totalSec: totalSecNum,
+  steps: stepResults,
+});
+const totalSec = totalSecNum.toFixed(1);
 console.log(`\n[verify:full] All steps passed (${totalSec}s).`);

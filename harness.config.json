@@ -19,6 +19,12 @@
     "e2eExemptSlices": []
   },
   "customChecks": [],
+  "fitness": {
+    "enabled": true
+  },
+  "telemetry": {
+    "enabled": true
+  },
   "verify": {
     "fullTriggerPaths": [],
     "task": [

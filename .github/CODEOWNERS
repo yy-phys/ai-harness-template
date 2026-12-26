@@ -7,13 +7,15 @@
 
 # Core Rules / ハーネス本体（原則不変）
 # /.ai-rules/00-core-immutable.md @your-github-handle
+# /.agents/skills/architecture-evolution/SKILL.md @your-github-handle
+# /.agents/skills/harness-evolution/SKILL.md @your-github-handle
+# /.agents/skills/independent-evaluate/SKILL.md @your-github-handle
 # /scripts/sync-ai-rules.mjs @your-github-handle
 # /scripts/check-harness.mjs @your-github-handle
 # /scripts/check-harness.test.mjs @your-github-handle
 # /scripts/verify-task.mjs @your-github-handle
 # /scripts/verify-full.mjs @your-github-handle
 # /.githooks/pre-commit @your-github-handle
-# /docs/AI_DEV_PLAYBOOK.md @your-github-handle
 
 # CI ワークフロー・CODEOWNERS 自身・Project Configuration（改変時の人間レビュー推奨）
 # /.github/workflows/ci.yml @your-github-handle

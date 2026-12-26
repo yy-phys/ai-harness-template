@@ -26,4 +26,7 @@ Thumbs.db
 *.swo
 *~
 
+# Local harness telemetry
+.harness/
+
 # Framework / stack-specific build outputs (add during scaffolding)

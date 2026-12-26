@@ -1,17 +1,21 @@
 # AI Web App Template ガイド（思想・構成・保守）
 
-本ドキュメントは、テンプレートリポジトリ自体の設計思想・ファイル構成・ハーネス仕様・保守手順をまとめたガイドです。開発対象アプリ固有の起動手順や概要はルートの `README.md`、日常のAIタスク実行手順は [docs/AI_DEV_PLAYBOOK.md](AI_DEV_PLAYBOOK.md) に分離しています。
+本ドキュメントは、テンプレートリポジトリ自体の設計思想・ファイル構成・ハーネス仕様・保守手順をまとめたガイドです。開発対象アプリ固有の起動手順や概要はルートの `README.md`、常時ロード規範は `.ai-rules/` から生成される `AGENTS.md`、節目ごとの専門能力は `.agents/skills/` に分離しています。
 
 ---
 
 ## 1. 設計思想と適用範囲（Sweet Spot）
 
-- **言語・フレームワーク非依存（純粋な抽象コア＋スタックネイティブ拡張）:** 特定言語・フレームワークへ固定せず、言語分岐を一切持たない**純粋な抽象レイヤー**（ルール同期・軽量SDD・双方向IDトレース・SQL安全性・単一ランナー・Review Surface・Core Rules保護）だけをテンプレートコアとして持ちます。
+- **Goal + Check と薄い憲法（`AGENTS.md`）:** 従来の細かな手順レシピ（Playbook）を廃止し、不変条件・安全境界・検証上限（Over-Testing 抑止）・完了基準のみを `AGENTS.md` に凝縮します。UI 変更は1周目で機能・E2Eを通した後に、実スクリーンショットから品質を引き上げる **Second Round** を前提とします。
+- **ラチェット原則（最小の人間介在で育つ自律運用）:** 日常のスライス開発、公開契約を壊さないリファクタリング、および**制約強化方向**のハーネス育成（Linter・`scripts/project-checks/*`・Project/Temporary Skill の追加改善）は事前停止なしで自律完遂させます。人間の事前承認ゲートは Core Rules 変更・既存ガードの削除/緩和・テスト弱体化・不可逆操作に絞ります。
+- **Outside Validation（独立評価）と生データ起点:** 実装者の自己採点に頼らず、テスト/E2E/ハーネス結果・生スクリーンショット・`.harness/metrics.jsonl` という一次情報を根拠にします。大きな機能・構造改修・UI仕上げでは `.agents/skills/independent-evaluate/SKILL.md` で実装文脈を切り離して評価します。
+- **言語・フレームワーク非依存（純粋な抽象コア＋スタックネイティブ拡張）:** 特定言語・フレームワークへ固定せず、言語分岐を一切持たない**純粋な抽象レイヤー**（ルール同期・軽量SDD・双方向IDトレース・SQL安全性・Architecture Fitness・単一ランナー・Review Surface・Core Rules保護）だけをテンプレートコアとして持ちます。
+- **ハーネスの代謝（昇格＋定期剪定 / Pruning）:** ハーネスは「足し算だけ」で肥大化させず、再発する失敗は機械チェックへ昇格させ、モデル進化や構成変更で役目を終えたメモ・Temporary Skill・不要例外は `.agents/skills/harness-evolution/SKILL.md` で削り続けます。
 - **言語ネイティブ機構の優先（空振り `[PASS]` と言語分岐の排除）:** 境界分離・テスト衛生（`.only`/`.skip`/モック/固定待機禁止）・静的品質を汎用ハーネス内の言語別分岐で抱え込むと保守負担が増大します。本テンプレートはスタック確定後に**採用言語のネイティブ機構・Linter・テストランナー**へ委譲し、それらが見ない層（テンプレート・CSSトークン・認可ラッパー・コード系マイグレーション等）だけを `scripts/project-checks/*`（`customChecks`）で薄く補います。なおパッケージ／クレート単位で可視性を制御する言語では、`boundary.publicApiFiles` は Review Surface 用の公開契約ファイル指定として使い、物理隠蔽は言語ネイティブの可視性機構で行います。
-- **視覚デザイン・品質下限の3層分担:** デザインの統一性や余白リズムはルートの `DESIGN.md` やデザイン系スキルで規定し、自動 E2E は壊れない下限（横はみ出し・ロケータ・エラー監視・`@axe-core/playwright` 実行時アクセシビリティ監査・基礎セキュリティヘッダ/Cookie・`/healthz` 疎通）に徹します。整列ズレや重なり等の視覚 QA は、UI 変更時に AI 自身が Desktop / Mobile スクリーンショットを視覚確認して自己修正する運用を推奨します。
+- **視覚デザイン・品質下限の3層分担:** デザインの統一性や余白リズムはルートの `DESIGN.md` やデザイン系スキルで規定し、自動 E2E は壊れない下限（横はみ出し・ロケータ・エラー監視・`@axe-core/playwright` 実行時アクセシビリティ監査・基礎セキュリティヘッダ/Cookie・`/healthz` 疎通）に徹します。整列ズレや重なり・情報階層等の視覚 QA は、UI 変更時に実スクリーンショットを用いた Second Round／独立評価で引き上げます。
 - **小規模から業務中規模まで精度を落とさない4つの設計軸:**
   1. **薄い汎用ハーネス＋Fail-Closed 設定検証:** `scripts/check-harness.mjs` は `harness.config.json` の未知キー／型ミスを即時ブロックし、対象ファイル 0 件のステージは必ず `[SKIP]` として誤認を防ぎます。
-  2. **人間のレビュー面（Review Surface）の自動分離と多言語 `trace`:** `verify-task.mjs --changed`（または `--review-surface`）と PR CI Summary が、変更を「人間が握るべき仕様（`SPEC.md` / `PRODUCT_SPEC.md`）・公開契約・DBマイグレーション・認可/設定（`harness-allow`）・仕様未変更の既存テスト書き換え」と「機械検証に委ねるスライス内部実装」に自動分離します。中規模向けオプション `trace.enabled: true` を有効化すると、`SPEC.md` の `AC-01`... とテスト（JS/TS・Rust・Go・Python 対応）の双方向網羅を機械保証します。
+  2. **人間のレビュー面（Review Surface）の自動分離と多言語 `trace`:** `verify-task.mjs --changed`（または `--review-surface`）と PR CI Summary が、変更を「人間が握るべき仕様（`SPEC.md` / `PRODUCT_SPEC.md`）・公開契約・DBマイグレーション・認可/設定/Skills（`harness-allow`）・仕様未変更の既存テスト書き換え」と「機械検証に委ねるスライス内部実装」に自動分離します。中規模向けオプション `trace.enabled: true` を有効化すると、`SPEC.md` の `AC-01`... とテストの双方向網羅を機械保証します。
   3. **「コードから分かる一覧」の手動二重管理の排除:** `docs/PRODUCT_SPEC.md` には画面一覧やスライス一覧を転記せず、コードから読めない「Why・データ不変条件・横断業務ルール（権限・状態遷移制約）」のみを記載します。
   4. **並列AIエージェントで衝突しない非中央集権運用:** 日常のスライス追加・改修は対象スライス配下だけで完結し、中央ファイル（`PRODUCT_SPEC.md`・`README.md`）への毎回編集を不要にすることでマージ競合を防ぎます。
 - **動作前提:** 補助スクリプト実行用に Node.js 20+、ローカルの `.githooks/pre-commit` 用に POSIX シェル環境（macOS / Linux / WSL / Git Bash）を利用します。
@@ -29,11 +33,15 @@
 | `AGENTS.md` | `.ai-rules/{00,10,20}` から自動生成されるAI向け規範 | 自動生成物 | `node scripts/sync-ai-rules.mjs` で同期 |
 | `docs/PRODUCT_SPEC.md` | プロダクトの Why・中核データ不変条件・横断業務ルール | アプリ仕様 | 横断制約変更時のみ更新 |
 | `DESIGN.md` | UI の視覚言語 7 セクション（トーン・カラー役割・タイポ＆余白・奥行き・主要コンポーネント・レスポンシブ・Do/Don't、目安50〜80行） | アプリデザイン規範 | デザイン方針変更時に更新 |
-| `docs/AI_DEV_PLAYBOOK.md` | 日常開発の標準実行手順（Phase 1〜6）・SPECテンプレ・報告形式 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `.agents/skills/architecture-evolution/SKILL.md` | 規模変化・`fitness` 警告時のアーキテクチャ段階最適化（Core Skill） | **Core Rules**（`pre-commit` でロック） | 原則固定 |
+| `.agents/skills/harness-evolution/SKILL.md` | 生テレメトリ・学習メモからの自律昇格と不要足場の剪定（Core Skill） | **Core Rules**（`pre-commit` でロック） | 原則固定 |
+| `.agents/skills/independent-evaluate/SKILL.md` | 実装文脈を切り離した独立評価・UI Second Round（Core Skill） | **Core Rules**（`pre-commit` でロック） | 原則固定 |
+| `.agents/skills/<custom>/SKILL.md` | 開発中に追加する固有手順（Project＝成長 / Temporary＝卒業削除前提） | Project / Temporary | 必要に応じて追加・統合・削除 |
 | `docs/TEMPLATE_GUIDE.md` | 本ファイル（テンプレートの思想・ハーネス仕様・保守手順） | テンプレートガイド | 必要時に参照（不要ならアプリ側で削除可） |
-| `harness.config.json` | 境界ディレクトリ・SDD・`trace`・`migrationSafety`・`customChecks`・`verify`（`fullTriggerPaths` 含む）定義 | **Project Config**（合意のうえ更新可） | 構成変更・段階拡張時に更新 |
-| `scripts/project-checks/*` | コンパイラ／Linter が見ない層向けの現場固有チェック（`customChecks` から実行、最小テスト併設推奨） | **Project Config**（合意のうえ追加・更新可） | 開発の中で継続的に追加・洗練 |
-| `scripts/check-harness.mjs` | 5ステージ抽象ハーネス（設定キーFail-Closed検証＋`rules`/`sdd`/`trace`/`migration-safety`/`custom`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
+| `harness.config.json` | 境界ディレクトリ・SDD・`trace`・`migrationSafety`・`fitness`・`telemetry`・`customChecks`・`verify` 定義 | **Project Config**（合意・強化） | 構成変更・段階拡張時に更新 |
+| `.harness/metrics.jsonl` | 検証所要時間・昇格理由・失敗ステージ/ステップの生テレメトリ（`.gitignore` 対象） | ローカル自動生成 | 自動追記・自動トリム |
+| `scripts/project-checks/*` | コンパイラ／Linter が見ない層向けの現場固有チェック（`customChecks` から実行、最小テスト併設推奨） | **Project Config**（強化方向は自律追加可） | 開発の中で継続的に追加・洗練 |
+| `scripts/check-harness.mjs` | 6ステージ抽象ハーネス（設定キーFail-Closed検証＋`rules`/`sdd`/`trace`/`migration-safety`/`fitness`/`custom`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/check-harness.test.mjs` | ハーネス・同期・検証ランナーのゼロ依存自己テスト（`node --test`） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/sync-ai-rules.mjs` | `.ai-rules/` → `AGENTS.md` 同期＆未初期化・プレースホルダ検知 | **Core Rules**（`pre-commit` でロック） | 原則不変 |
 | `scripts/verify-task.mjs` | `harness.config.json` の `verify.task` を単一Nodeプロセスで直列実行（`<slice>` / `--changed` / `--review-surface` 対応） | **Core Rules**（`pre-commit` でロック） | 原則不変 |
@@ -45,18 +53,20 @@
 
 ---
 
-## 3. ハーネスの責務境界（5ステージ抽象コア）
+## 3. ハーネスの責務境界（6ステージ抽象コア）
 
 ### 機械検証する項目（`scripts/check-harness.mjs`）
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
 2. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在・E2Eテスト存在（`unitTestRegex` / `e2eTestRegex` は設定駆動。テストを別ルートへ分離するエコシステムでは `sdd.unitTestDir` / `sdd.e2eTestDir` で `<dir>/<slice>` のミラー配置も探索可、`e2eExemptSlices` でUIなしスライスのみ除外可）
 3. **`trace`（`trace: true` または `trace.enabled: true` 時のみ実行）:** 各スライス `SPEC.md` の受け入れ基準（`AC-01`...）とスライス内（および `sdd.unitTestDir` / `sdd.e2eTestDir` 配下）テストファイルに出現する ID の純粋な 1対1 双方向突合（言語構文分岐なし。スキップ禁止はテストランナー／Linter で強制）
 4. **`migration-safety`:** マイグレーションSQL（`migrations/` 等、未作成時は `[SKIP]`）における破壊的DDL（`DROP TABLE`・`DROP COLUMN`・`TRUNCATE`）および後方互換性のない `ALTER TABLE ... ADD COLUMN ... NOT NULL`（`DEFAULT` 未指定）を Fail-Closed でブロック（人間承認済み例外のみ `-- harness-allow: <5文字以上の理由>` で許可）。コード系 ORM マイグレーション採用時は、言語ネイティブ機構または `scripts/project-checks/*` で補完する。
-5. **`custom`（現場拡張 Fail-Closed スロット）:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。テンプレート・CSSトークン・認可ラッパー等の固有チェックを最小の単体テスト付きで運用する。
+5. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** 言語非依存の構造健全性・進化トリガーを計測する。対象はスライス数・スライス内ファイル数・単一ファイル行数・共有領域比率（絶対パス重複排除）・`.harness/metrics.jsonl`（検証遅延・`verify:full` 昇格率・同一失敗の反復）・Git 直近コミットの複数スライス同時変更ホットスポット。
+6. **`custom`（現場拡張 Fail-Closed スロット）:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。テンプレート・CSSトークン・認可ラッパー等の固有チェックを最小の単体テスト付きで運用する。
 
-### 現場でハーネスを洗練させる進化サイクル
-1. **初回遭遇の罠・回避策:** タスク完了時（Phase 6）に AI が `.ai-rules/20-project-mutable.md` へ自動記録する。
-2. **再発する罠・機械化できる規約:** 言語ネイティブ Linter（Clippy / ESLint / Biome 等）や `scripts/project-checks/*`（`customChecks`）へ昇格させ、該当メモを `20-project-mutable.md` から削除（卒業）する。これにより 50 行上限を「制限」ではなく「機械化を促す圧力」として機能させる。
+### 生データ観測・自律昇格・定期剪定の進化サイクル
+1. **生テレメトリの自動蓄積:** `check-harness.mjs` / `verify-task.mjs` / `verify-full.mjs` の実行結果・所要時間・昇格理由・失敗ステップを `.harness/metrics.jsonl` へ自動記録する（`telemetry: false` または `HARNESS_NO_TELEMETRY=1` で無効化可）。
+2. **初回遭遇の罠・回避策:** AI が `.ai-rules/20-project-mutable.md` へ1〜3行で記録する。
+3. **自律昇格（強化）と定期剪定（Pruning）:** 再発する失敗は言語ネイティブ Linter や `scripts/project-checks/*`（`customChecks`）へ昇格させてメモを卒業削除する。あわせてモデル進化や構成変化で不要になったメモ・Temporary Skill・不要 `harness-allow` を `.agents/skills/harness-evolution/SKILL.md` に従って剪定する（既存ガードの削除・緩和は人間承認が必要）。
 
 ---
 
@@ -192,9 +202,9 @@ node scripts/verify-task.mjs --changed --dry-run
 - 初回初期化後に技術スタック・ディレクトリ構成・`e2eExemptSlices`・検証コマンド・CI を変更する場合は、`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml` を合意のうえ更新し、`node scripts/sync-ai-rules.mjs` と `node scripts/check-harness.mjs` を実行します（`.githooks/pre-commit` は変更を警告表示しつつコミットをブロックしません）。
 - `node scripts/sync-ai-rules.mjs` は既存アプリ実装や `.ai-rules/20-project-mutable.md` を破壊しない冪等操作です。
 
-### 開発規模に応じた段階拡張（トリガー駆動スケールガイド）
+### 開発規模に応じた段階拡張（`fitness` 自動検知 × `architecture-evolution`）
 
-初期構成や `AGENTS.md`（Core Rules）には中・大規模向けの重い仕組みを先入れせず、常時コンテキスト消費と小規模での過剰設計を抑えます。開発が進み以下の規模サイン（トリガー）が出た時点で、Project Configuration 変更として段階導入してください。
+初期構成や `AGENTS.md`（Core Rules）には中・大規模向けの重い仕組みを先入れせず、常時コンテキスト消費と小規模での過剰設計を抑えます。`check-harness.mjs` の `fitness` ステージ（および `.harness/metrics.jsonl`）が以下の規模サインを `[WARN]` で自動検知した時点で、`.agents/skills/architecture-evolution/SKILL.md` を起動して段階導入してください。
 
 | 規模サイン（トリガー） | 導入する手当て | 主な変更先 |
 | :--- | :--- | :--- |

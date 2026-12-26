@@ -20,10 +20,10 @@ if [ -f "BOOTSTRAP.md" ]; then
   exit 1
 fi
 
-# 2. ルール・設定・仕様・カスタムハーネスの未ステージ変更を拒否（部分ステージによる不整合防止）
-unstaged="$(git status --porcelain -- .ai-rules AGENTS.md DESIGN.md harness.config.json .github/workflows/ci.yml docs/PRODUCT_SPEC.md scripts/project-checks | awk 'substr($0, 2, 1) != " "')"
+# 2. ルール・設定・仕様・Skills・カスタムハーネスの未ステージ変更を拒否（部分ステージによる不整合防止）
+unstaged="$(git status --porcelain -- .ai-rules .agents/skills AGENTS.md DESIGN.md harness.config.json .github/workflows/ci.yml docs/PRODUCT_SPEC.md scripts/project-checks | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$unstaged" ]; then
-  echo "[pre-commit] ERROR: Unstaged changes in .ai-rules/, AGENTS.md, DESIGN.md, harness.config.json, .github/workflows/ci.yml, docs/PRODUCT_SPEC.md, or scripts/project-checks/:" >&2
+  echo "[pre-commit] ERROR: Unstaged changes in .ai-rules/, .agents/skills/, AGENTS.md, DESIGN.md, harness.config.json, .github/workflows/ci.yml, docs/PRODUCT_SPEC.md, or scripts/project-checks/:" >&2
   echo "$unstaged" >&2
   exit 1
 fi
@@ -33,7 +33,7 @@ if git rev-parse --verify HEAD >/dev/null 2>&1; then
   core_hits="$(
     git diff --cached --no-renames --name-only | while IFS= read -r file; do
       case "$file" in
-        .ai-rules/00-core-immutable.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|scripts/check-harness.test.mjs|scripts/verify-task.mjs|scripts/verify-full.mjs|.githooks/pre-commit|docs/AI_DEV_PLAYBOOK.md)
+        .ai-rules/00-core-immutable.md|.agents/skills/architecture-evolution/SKILL.md|.agents/skills/harness-evolution/SKILL.md|.agents/skills/independent-evaluate/SKILL.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|scripts/check-harness.test.mjs|scripts/verify-task.mjs|scripts/verify-full.mjs|.githooks/pre-commit)
           printf '%s\n' "$file"
           ;;
       esac
@@ -71,7 +71,7 @@ if [ -n "$config_hits" ]; then
   echo "  Ensure the reason, impact, and rollback plan are agreed and AGENTS.md / docs remain in sync." >&2
 fi
 
-# 5. 軽量ハーネス一括チェック（ルール同期・依存・境界・SDD・UIカタログ・E2E衛生）
+# 5. 軽量ハーネス6ステージチェック（rules・sdd・trace・migration-safety・fitness・custom）
 other_unstaged="$(git status --porcelain | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$other_unstaged" ]; then
   echo "[pre-commit] WARNING: Unstaged working-tree changes detected; check-harness validates the working tree, not only staged content." >&2

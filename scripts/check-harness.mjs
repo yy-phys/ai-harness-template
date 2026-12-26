@@ -21,7 +21,7 @@ const selectedStages = onlyArg
       .filter(Boolean)
   : null;
 
-const VALID_STAGES = ["rules", "sdd", "trace", "migration-safety", "custom"];
+const VALID_STAGES = ["rules", "sdd", "trace", "migration-safety", "fitness", "custom"];
 
 if (selectedStages) {
   const unknown = selectedStages.filter((s) => !VALID_STAGES.includes(s));
@@ -155,8 +155,21 @@ function listSlices(config) {
   return out;
 }
 
+const isPositiveNumber = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
+const isUnitInterval = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 1;
+
 const CONFIG_SCHEMA = {
-  topKeys: new Set(["_initRequired", "boundary", "sdd", "trace", "migrationSafety", "customChecks", "verify"]),
+  topKeys: new Set([
+    "_initRequired",
+    "boundary",
+    "sdd",
+    "trace",
+    "migrationSafety",
+    "fitness",
+    "telemetry",
+    "customChecks",
+    "verify",
+  ]),
   sections: {
     boundary: {
       sliceDir: ["string|null", isStringOrNull],
@@ -169,7 +182,7 @@ const CONFIG_SCHEMA = {
     sdd: {
       productSpecPath: ["string|null", isStringOrNull],
       specFileName: ["string", (v) => typeof v === "string"],
-      maxSpecLines: ["number", (v) => typeof v === "number" && Number.isFinite(v) && v > 0],
+      maxSpecLines: ["number", isPositiveNumber],
       unitTestDir: ["string|null", isStringOrNull],
       e2eTestDir: ["string|null", isStringOrNull],
       unitTestRegex: ["string", (v) => typeof v === "string"],
@@ -185,6 +198,25 @@ const CONFIG_SCHEMA = {
     migrationSafety: {
       enabled: ["boolean", (v) => typeof v === "boolean"],
       dirs: ["string[]", isStringArray],
+    },
+    fitness: {
+      enabled: ["boolean", (v) => typeof v === "boolean"],
+      failOnWarn: ["boolean", (v) => typeof v === "boolean"],
+      maxSlices: ["number", isPositiveNumber],
+      maxFilesPerSlice: ["number", isPositiveNumber],
+      maxFileLines: ["number", isPositiveNumber],
+      maxSharedRatio: ["number (0-1]", isUnitInterval],
+      maxVerifyTaskSec: ["number", isPositiveNumber],
+      maxVerifyFullSec: ["number", isPositiveNumber],
+      maxFullEscalationRate: ["number (0-1]", isUnitInterval],
+      minTelemetryRuns: ["number (>=1)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 1],
+      repeatedFailureThreshold: ["number (>=2)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 2],
+      maxCoChangeSlices: ["number (>=2)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 2],
+    },
+    telemetry: {
+      enabled: ["boolean", (v) => typeof v === "boolean"],
+      path: ["string|null", isStringOrNull],
+      maxEntries: ["number", isPositiveNumber],
     },
     verify: {
       fullTriggerPaths: ["string[]", isStringArray],
@@ -232,7 +264,7 @@ function validateConfig(config) {
   for (const [section, fieldSpec] of Object.entries(CONFIG_SCHEMA.sections)) {
     if (!(section in config) || config[section] === undefined) continue;
     const val = config[section];
-    if (section === "trace" && typeof val === "boolean") continue;
+    if ((section === "trace" || section === "fitness" || section === "telemetry") && typeof val === "boolean") continue;
     if (!isPlainObject(val)) {
       violations.push({
         msg: `harness.config.json の '${section}' はオブジェクトである必要があります`,
@@ -400,7 +432,7 @@ function checkSdd(config) {
     if (!fs.existsSync(specPath)) {
       violations.push({
         msg: `${relDir}/${specName} が存在しません`,
-        fix: `docs/AI_DEV_PLAYBOOK.md の Feature SPEC Template で ${relDir}/${specName} を作成してください`,
+        fix: `目的・関連画面/公開API・観測可能な受け入れ基準（AC-01...）・主要異常系を ${maxLines} 行以内で ${relDir}/${specName} に作成してください`,
       });
     } else {
       const lines = countLines(fs.readFileSync(specPath, "utf8"));
@@ -688,7 +720,313 @@ function checkMigrationSafety(config) {
   return { violations, allows };
 }
 
-// --- Stage 5: custom (project-specific extensible checks) ---
+// --- Telemetry helpers (self-contained JSONL log) ---
+function getTelemetryOptions(config) {
+  const t = config?.telemetry;
+  if (t === false || process.env.HARNESS_NO_TELEMETRY === "1") return { enabled: false };
+  if (isPlainObject(t) && t.enabled === false) return { enabled: false };
+  const relPath = isPlainObject(t) && isConfigured(t.path) ? normalizeRelPath(t.path) : ".harness/metrics.jsonl";
+  const maxEntries = isPlainObject(t) && isPositiveNumber(t.maxEntries) ? Math.floor(t.maxEntries) : 500;
+  return { enabled: true, absPath: path.join(ROOT, relPath), maxEntries };
+}
+
+function appendMetric(config, entry) {
+  const opts = getTelemetryOptions(config);
+  if (!opts.enabled) return;
+  try {
+    fs.mkdirSync(path.dirname(opts.absPath), { recursive: true });
+    const line = `${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`;
+    fs.appendFileSync(opts.absPath, line, "utf8");
+    const lines = fs.readFileSync(opts.absPath, "utf8").split("\n").filter(Boolean);
+    if (lines.length > opts.maxEntries) {
+      fs.writeFileSync(opts.absPath, `${lines.slice(-opts.maxEntries).join("\n")}\n`, "utf8");
+    }
+  } catch {
+    // Telemetry must never break harness execution
+  }
+}
+
+function readTelemetry(config) {
+  const t = config?.telemetry;
+  const relPath = isPlainObject(t) && isConfigured(t.path) ? normalizeRelPath(t.path) : ".harness/metrics.jsonl";
+  const absPath = path.join(ROOT, relPath);
+  if (!fs.existsSync(absPath)) return { exists: false, entries: [] };
+  /** @type {any[]} */
+  const entries = [];
+  try {
+    for (const line of fs.readFileSync(absPath, "utf8").split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (isPlainObject(parsed)) entries.push(parsed);
+      } catch {
+        // Ignore malformed lines
+      }
+    }
+  } catch {
+    return { exists: false, entries: [] };
+  }
+  return { exists: true, entries };
+}
+
+// --- Stage 5: fitness (language-agnostic architecture & evolution telemetry sensors) ---
+const NON_SOURCE_EXT_RE = /\.(?:md|json|lock|svg|png|jpg|jpeg|webp|gif|ico|woff|woff2|map|snap|pdf|zip)$/i;
+const MAX_FITNESS_FILE_BYTES = 512 * 1024;
+
+function median(values) {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+function checkFitness(config) {
+  const f = config.fitness;
+  if (f === false || (isPlainObject(f) && f.enabled === false)) {
+    return { violations: [], warnings: [], skipped: "fitness 無効のためスキップ" };
+  }
+
+  const opts = isPlainObject(f) ? f : {};
+  const failOnWarn = opts.failOnWarn === true;
+  const maxSlices = isPositiveNumber(opts.maxSlices) ? opts.maxSlices : 10;
+  const maxFilesPerSlice = isPositiveNumber(opts.maxFilesPerSlice) ? opts.maxFilesPerSlice : 20;
+  const maxFileLines = isPositiveNumber(opts.maxFileLines) ? opts.maxFileLines : 400;
+  const maxSharedRatio = isUnitInterval(opts.maxSharedRatio) ? opts.maxSharedRatio : 0.45;
+  const maxVerifyTaskSec = isPositiveNumber(opts.maxVerifyTaskSec) ? opts.maxVerifyTaskSec : 60;
+  const maxVerifyFullSec = isPositiveNumber(opts.maxVerifyFullSec) ? opts.maxVerifyFullSec : 180;
+  const maxFullEscalationRate = isUnitInterval(opts.maxFullEscalationRate) ? opts.maxFullEscalationRate : 0.6;
+  const minTelemetryRuns = isPositiveNumber(opts.minTelemetryRuns) ? opts.minTelemetryRuns : 5;
+  const repeatedFailureThreshold =
+    isPositiveNumber(opts.repeatedFailureThreshold) && opts.repeatedFailureThreshold >= 2
+      ? opts.repeatedFailureThreshold
+      : 3;
+  const maxCoChangeSlices =
+    isPositiveNumber(opts.maxCoChangeSlices) && opts.maxCoChangeSlices >= 2 ? opts.maxCoChangeSlices : 3;
+
+  const slices = listSlices(config);
+  const telemetry = readTelemetry(config);
+
+  if (slices.length === 0 && !telemetry.exists) {
+    return { violations: [], warnings: [], skipped: "計測対象のスライスおよびテレメトリが未作成のためスキップ" };
+  }
+
+  /** @type {Array<{ msg: string, fix: string }>} */
+  const findings = [];
+  const specName = config.sdd?.specFileName ?? "SPEC.md";
+
+  // 1. スライス数
+  if (slices.length > maxSlices) {
+    findings.push({
+      msg: `スライス数が閾値を超えています (${slices.length} > ${maxSlices})`,
+      fix: ".agents/skills/architecture-evolution/SKILL.md を参照し、テストDB分離・E2E並列化・trace.enabled: true の導入を検討してください",
+    });
+  }
+
+  // 2. スライス内ファイル数 & 3. 単一ファイル行数 & 4. 共有比率（絶対パス Set で重複排除）
+  /** @type {Set<string>} */
+  const sliceFileSet = new Set();
+  /** @type {Set<string>} */
+  const sharedFileSet = new Set();
+  /** @type {Array<{ rel: string, lines: number }>} */
+  const largeFiles = [];
+
+  const checkSourceLines = (absPath) => {
+    if (NON_SOURCE_EXT_RE.test(absPath)) return;
+    try {
+      const stat = fs.statSync(absPath);
+      if (stat.size > MAX_FITNESS_FILE_BYTES) return;
+      const lines = countLines(fs.readFileSync(absPath, "utf8"));
+      if (lines > maxFileLines) {
+        largeFiles.push({ rel: toPosix(path.relative(ROOT, absPath)), lines });
+      }
+    } catch {
+      // Ignore unreadable files
+    }
+  };
+
+  for (const slice of slices) {
+    const files = collectFiles(slice.absDir, /.*/).filter((p) => path.basename(p) !== specName);
+    if (files.length > maxFilesPerSlice) {
+      findings.push({
+        msg: `${slice.relDir} のファイル数が閾値を超えています (${files.length} > ${maxFilesPerSlice})`,
+        fix: ".agents/skills/architecture-evolution/SKILL.md に従い、責務単位でスライス分割を検討してください",
+      });
+    }
+    for (const fileAbs of files) {
+      sliceFileSet.add(path.resolve(fileAbs));
+    }
+  }
+
+  const b = config.boundary ?? {};
+  for (const dirRel of [b.sharedDir, b.sharedDomainDir, b.sharedUiDir]) {
+    if (!isConfigured(dirRel)) continue;
+    const absDir = path.join(ROOT, normalizeRelPath(dirRel));
+    for (const fileAbs of collectFiles(absDir, /.*/)) {
+      sharedFileSet.add(path.resolve(fileAbs));
+    }
+  }
+
+  const inspected = new Set([...sliceFileSet, ...sharedFileSet]);
+  for (const absPath of inspected) {
+    checkSourceLines(absPath);
+  }
+
+  if (largeFiles.length > 0) {
+    largeFiles.sort((a, bItem) => bItem.lines - a.lines);
+    const top = largeFiles
+      .slice(0, 5)
+      .map((item) => `${item.rel} (${item.lines}行)`)
+      .join(", ");
+    const rest = largeFiles.length > 5 ? ` 他${largeFiles.length - 5}件` : "";
+    findings.push({
+      msg: `単一ファイル行数が閾値 (${maxFileLines}行) を超えています: ${top}${rest}`,
+      fix: "責務単位でファイルを分割し、変更範囲と認知負荷を抑えてください",
+    });
+  }
+
+  const totalTracked = sharedFileSet.size + sliceFileSet.size;
+  if (slices.length >= 3 && totalTracked >= 10) {
+    const ratio = sharedFileSet.size / totalTracked;
+    if (ratio > maxSharedRatio) {
+      findings.push({
+        msg: `共有領域のファイル比率が高くなっています (${(ratio * 100).toFixed(1)}% > ${(maxSharedRatio * 100).toFixed(1)}%, shared=${sharedFileSet.size} / total=${totalTracked})`,
+        fix: ".agents/skills/architecture-evolution/SKILL.md を参照し、sharedDomainDir のドメイン別サブ分割やスライス内への戻し入れを検討してください",
+      });
+    }
+  }
+
+  // 5. Telemetry 指標
+  if (telemetry.entries.length > 0) {
+    const recentTask = telemetry.entries
+      .filter((e) => e.tool === "verify-task" && e.escalated !== true && typeof e.totalSec === "number")
+      .slice(-10);
+    if (recentTask.length >= minTelemetryRuns) {
+      const secs = recentTask.map((e) => e.totalSec);
+      const med = median(secs);
+      const latest = secs[secs.length - 1];
+      if (med > maxVerifyTaskSec || latest > maxVerifyTaskSec) {
+        findings.push({
+          msg: `verify:task が遅延しています (中央値 ${med.toFixed(1)}s / 最新 ${latest.toFixed(1)}s > ${maxVerifyTaskSec}s)`,
+          fix: ".agents/skills/architecture-evolution/SKILL.md を参照し、ビルド分離・テストDB分離・E2E並列化を検討してください",
+        });
+      }
+    }
+
+    const recentFull = telemetry.entries
+      .filter((e) => e.tool === "verify-full" && typeof e.totalSec === "number")
+      .slice(-10);
+    if (recentFull.length >= minTelemetryRuns) {
+      const secs = recentFull.map((e) => e.totalSec);
+      const med = median(secs);
+      const latest = secs[secs.length - 1];
+      if (med > maxVerifyFullSec || latest > maxVerifyFullSec) {
+        findings.push({
+          msg: `verify:full が遅延しています (中央値 ${med.toFixed(1)}s / 最新 ${latest.toFixed(1)}s > ${maxVerifyFullSec}s)`,
+          fix: ".agents/skills/architecture-evolution/SKILL.md を参照し、E2E並列化や CI シャーディングを検討してください",
+        });
+      }
+    }
+
+    const recentChanged = telemetry.entries
+      .filter((e) => e.tool === "verify-task" && e.mode === "changed")
+      .slice(-10);
+    if (recentChanged.length >= minTelemetryRuns) {
+      const escalatedRuns = recentChanged.filter((e) => e.escalated === true);
+      const rate = escalatedRuns.length / recentChanged.length;
+      if (rate >= maxFullEscalationRate) {
+        /** @type {Map<string, number>} */
+        const reasonCounts = new Map();
+        for (const run of escalatedRuns) {
+          if (Array.isArray(run.fullReasons)) {
+            for (const r of run.fullReasons) {
+              if (typeof r === "string") reasonCounts.set(r, (reasonCounts.get(r) ?? 0) + 1);
+            }
+          }
+        }
+        const topReasons = [...reasonCounts.entries()]
+          .sort((a, bItem) => bItem[1] - a[1])
+          .slice(0, 3)
+          .map(([p, c]) => `${p}(${c})`)
+          .join(", ");
+        findings.push({
+          msg: `verify:full 昇格率が閾値を超えています (${(rate * 100).toFixed(0)}% >= ${(maxFullEscalationRate * 100).toFixed(0)}%${topReasons ? `, 上位: ${topReasons}` : ""})`,
+          fix: "ナビ・ルート定義のレジストリ化や共有領域のサブ分割で日常変更をスライス内へ閉じてください",
+        });
+      }
+    }
+
+    const recentAll = telemetry.entries.slice(-20);
+    /** @type {Map<string, number>} */
+    const failureCounts = new Map();
+    for (const e of recentAll) {
+      if (typeof e.failedStep === "string" && e.failedStep) {
+        const key = `${e.tool ?? "run"}:${e.failedStep}`;
+        failureCounts.set(key, (failureCounts.get(key) ?? 0) + 1);
+      }
+      if (Array.isArray(e.failedStages)) {
+        for (const stageName of e.failedStages) {
+          if (typeof stageName === "string" && stageName) {
+            const key = `check-harness:${stageName}`;
+            failureCounts.set(key, (failureCounts.get(key) ?? 0) + 1);
+          }
+        }
+      }
+    }
+    const repeated = [...failureCounts.entries()]
+      .filter(([, count]) => count >= repeatedFailureThreshold)
+      .sort((a, bItem) => bItem[1] - a[1]);
+    if (repeated.length > 0) {
+      const summary = repeated
+        .slice(0, 3)
+        .map(([k, c]) => `${k}(${c}回)`)
+        .join(", ");
+      findings.push({
+        msg: `直近20回の実行で同一の失敗が繰り返されています: ${summary}`,
+        fix: ".agents/skills/harness-evolution/SKILL.md に従い、原因解消または Linter / scripts/project-checks/* への機械化昇格を行ってください",
+      });
+    }
+  }
+
+  // 6. Git 複数スライス同時変更ホットスポット
+  const sliceDirNorm = isConfigured(b.sliceDir) ? normalizeRelPath(b.sliceDir) : null;
+  if (sliceDirNorm && slices.length >= maxCoChangeSlices && fs.existsSync(path.join(ROOT, ".git"))) {
+    const gitRes = spawnSync("git", ["-c", "core.quotepath=false", "log", "--name-only", "--pretty=format:---", "-n", "20"], {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    if (gitRes.status === 0 && gitRes.stdout) {
+      const prefix = `${sliceDirNorm}/`;
+      const validSliceNames = new Set(slices.map((s) => s.name));
+      let hotspotCommits = 0;
+      const commits = gitRes.stdout.split(/^---$/m);
+      for (const block of commits) {
+        /** @type {Set<string>} */
+        const touched = new Set();
+        for (const rawLine of block.split(/\r?\n/)) {
+          const file = rawLine.trim().replace(/\\/g, "/");
+          if (!file.startsWith(prefix)) continue;
+          const seg = file.slice(prefix.length).split("/")[0];
+          if (seg && validSliceNames.has(seg)) touched.add(seg);
+        }
+        if (touched.size >= maxCoChangeSlices) hotspotCommits++;
+      }
+      if (hotspotCommits >= 3) {
+        findings.push({
+          msg: `直近20コミット中 ${hotspotCommits} 件で ${maxCoChangeSlices} スライス以上の同時変更（ホットスポット）を検知しました`,
+          fix: ".agents/skills/architecture-evolution/SKILL.md を参照し、オーケストレーションスライス・非同期イベント分離・境界再設計を検討してください",
+        });
+      }
+    }
+  }
+
+  if (failOnWarn) {
+    return { violations: findings, warnings: [] };
+  }
+  return { violations: [], warnings: findings };
+}
+
+// --- Stage 6: custom (project-specific extensible checks) ---
 function checkCustom(config) {
   const checks = Array.isArray(config.customChecks) ? config.customChecks : [];
   if (checks.length === 0) {
@@ -742,11 +1080,17 @@ function main() {
     sdd: () => checkSdd(config),
     trace: () => checkTrace(config),
     "migration-safety": () => checkMigrationSafety(config),
+    fitness: () => checkFitness(config),
     custom: () => checkCustom(config),
   };
 
   const stagesToRun = selectedStages ?? VALID_STAGES;
+  const startedAll = Date.now();
   let failedCount = 0;
+  /** @type {string[]} */
+  const failedStages = [];
+  /** @type {string[]} */
+  const warningStages = [];
   const allAllows = [];
 
   for (const stage of stagesToRun) {
@@ -756,6 +1100,7 @@ function main() {
     }
     if (res.violations.length > 0) {
       failedCount++;
+      failedStages.push(stage);
       console.error(`\n[FAIL] stage: ${stage} (${res.violations.length}件)`);
       for (const v of res.violations) {
         console.error(`  - ${v.msg}`);
@@ -763,8 +1108,24 @@ function main() {
       }
       console.error(`  [RE-RUN] node scripts/check-harness.mjs --only=${stage}`);
       if (!runAll) {
+        appendMetric(config, {
+          tool: "check-harness",
+          ok: false,
+          totalSec: Number(((Date.now() - startedAll) / 1000).toFixed(2)),
+          stages: stagesToRun,
+          failedStages,
+          warningStages,
+          allowCount: allAllows.length,
+        });
         console.error(`\n[check-harness] Fail-Fast: '${stage}' で停止しました（全件確認は --all）。`);
         process.exit(1);
+      }
+    } else if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+      warningStages.push(stage);
+      console.log(`\n[WARN] stage: ${stage} (${res.warnings.length}件)`);
+      for (const w of res.warnings) {
+        console.log(`  - ${w.msg}`);
+        if (w.fix) console.log(`    [FIX] ${w.fix}`);
       }
     } else if (res.skipped) {
       console.log(`[SKIP] ${stage}: ${res.skipped}`);
@@ -772,6 +1133,16 @@ function main() {
       console.log(`[PASS] ${stage}`);
     }
   }
+
+  appendMetric(config, {
+    tool: "check-harness",
+    ok: failedCount === 0,
+    totalSec: Number(((Date.now() - startedAll) / 1000).toFixed(2)),
+    stages: stagesToRun,
+    failedStages,
+    warningStages,
+    allowCount: allAllows.length,
+  });
 
   if (allAllows.length > 0) {
     console.log(`\n[INFO] harness-allow 検出 (${allAllows.length}件):`);
@@ -783,7 +1154,11 @@ function main() {
   if (failedCount > 0) {
     process.exit(1);
   }
-  console.log(`\n[check-harness] All checks passed (${stagesToRun.join(", ")}).`);
+  if (warningStages.length > 0) {
+    console.log(`\n[check-harness] Checks completed with warnings (${warningStages.join(", ")}).`);
+  } else {
+    console.log(`\n[check-harness] All checks passed (${stagesToRun.join(", ")}).`);
+  }
 }
 
 main();

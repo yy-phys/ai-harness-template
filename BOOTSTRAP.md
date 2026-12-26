@@ -5,7 +5,7 @@
 
 > **このフェーズでの編集権限と冪等性原則**
 > - **編集許可:** Project Configuration（`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`・`scripts/project-checks/*`）、`docs/PRODUCT_SPEC.md`、`DESIGN.md`、`README.md`、`.mwgrc`、必要時のAIエージェント別入口ファイル（例: `CLAUDE.md`）、スキャフォールディング成果物、および削除対象の `BOOTSTRAP.md`（`AGENTS.md` はスクリプト経由で生成）
-> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`scripts/sync-ai-rules.mjs`、`scripts/check-harness.mjs`、`scripts/check-harness.test.mjs`、`scripts/verify-task.mjs`、`scripts/verify-full.mjs`、`.githooks/pre-commit`、`docs/AI_DEV_PLAYBOOK.md`
+> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`.agents/skills/architecture-evolution/SKILL.md`、`.agents/skills/harness-evolution/SKILL.md`、`.agents/skills/independent-evaluate/SKILL.md`、`scripts/sync-ai-rules.mjs`、`scripts/check-harness.mjs`、`scripts/check-harness.test.mjs`、`scripts/verify-task.mjs`、`scripts/verify-full.mjs`、`.githooks/pre-commit`
 > - **冪等性:** 途中中断からの再実行や部分適用に備え、**既に確定済みの設定・既存のユーザー実装（`src/`・マニフェスト・アプリ固有の `README.md` や `docs/PRODUCT_SPEC.md` 等）は上書き破壊しないこと**。未初期化マーカー（`INIT_REQUIRED` / `_initRequired`）や未置換プレースホルダ（`{{...}}`）が残る箇所のみ補完・更新する。
 
 ---
@@ -41,7 +41,7 @@
 1. `chmod +x .githooks/pre-commit && git config core.hooksPath .githooks`
 2. **Web標準ガイド／監査ツールのセットアップ（有効時のみ）:** `modern-web-guidance` を採用する場合は `npx modern-web-guidance@latest set-baseline <確定値>`（許容値: `widely` / `newly` / `limited` / `YYYY`）を実行し `.mwgrc` を確認する（エージェントへのスキル導入等で対話が必要な場合は中断せず、人間が実行すべきコマンドを完了報告へ明記する。オプトアウト時はスキップし `harness.config.json` の `verify.full` 該当ステップを `null` にする）。
 3. `BOOTSTRAP.md`（本ファイル）を削除する（`check-harness.test.mjs` は `_initRequired` 削除と `BOOTSTRAP.md` 削除の一致を検証するため、必ずこのタイミングで削除する）。
-4. `node scripts/sync-ai-rules.mjs` を実行して `AGENTS.md` を生成する。`AGENTS.md` を自動読み込みしない AI エージェント（例: Claude Code における `CLAUDE.md`）を利用する場合は、未作成のときに限り `@AGENTS.md` を参照する1行の入口ファイルを作成する。
+4. `node scripts/sync-ai-rules.mjs` を実行して `AGENTS.md` を生成する。`AGENTS.md` を自動読み込みしない AI エージェント（例: Claude Code における `CLAUDE.md`）を利用する場合は、未作成のときに限り `@AGENTS.md` を参照する1行の入口ファイルを作成する。Skills はクロスエージェント標準の `.agents/skills/` を正とし、個別パス（例: `.claude/skills`）のみ参照するエージェントを使う場合だけシンボリックリンク等で接続する。
 5. `node scripts/check-harness.mjs` と `node --test scripts/check-harness.test.mjs` を実行し、終了コード `0` を確認する。
 
 ---
@@ -66,4 +66,4 @@ Project Configuration はロックされていないため、人間から「設�
 ## ステップ4: 完了報告と初回コミット案内
 - 確定した設計概要、更新・生成・削除したファイル一覧、起動方法、および全検証コマンド（`check:harness`・自己テスト・`verify:full`）の結果を報告する。
 - 人間へ差分確認と初回コミット（`git add -A && git commit -m "chore: bootstrap and scaffold web app"`）を促して停止する（初回コミットを済ませることで、以降の機能開発で `verify:task --changed` による変更スライス単位の高速検証が機能する）。あわせて GitHub リポジトリ設定での Rulesets（ブランチ保護）および `.github/CODEOWNERS` 有効化（詳細は `docs/TEMPLATE_GUIDE.md` 第6章）を案内する。
-- 以降は生成された `AGENTS.md` および `docs/AI_DEV_PLAYBOOK.md` に従って機能開発を進める。
+- 以降は生成された `AGENTS.md` と `.agents/skills/` に従って機能開発を進める。
