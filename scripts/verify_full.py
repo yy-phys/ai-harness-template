@@ -11,7 +11,7 @@ from typing import Any
 
 sys.dont_write_bytecode = True
 
-from harness.common import PLACEHOLDER_RE, append_metric, resolve_root
+from harness.common import PLACEHOLDER_RE, append_metric, resolve_root, should_skip_step_for_env
 
 CHECK_HARNESS_CMD_RE = re.compile(r"\bcheck_harness\.py\b")
 
@@ -59,6 +59,10 @@ def main() -> int:
                 f"ステップ '{name}' に未置換のプレースホルダが残っています: {cmd_text}",
                 "harness.config.json の verify.full を実コマンドへ置換してください（不要なステップは null）",
             )
+        skip_reason = should_skip_step_for_env(step, cmd_text)
+        if skip_reason:
+            print(f"[SKIP] {name} ({skip_reason})")
+            continue
         if dry_run:
             print(f"[DRY-RUN] [{name}] {cmd_text}")
             continue

@@ -24,7 +24,7 @@ description: 実行メトリクス（.harness/metrics.jsonl）や学習メモ（
 > プロンプト（文章ルール）は保証ではない。再現性ある失敗は機械チェックへ昇格させ、機械判定できない曖昧な文章ルールは増やさない。
 1. 2回以上再発する失敗・機械判定できる規約を特定する。
 2. **言語ネイティブ Linter / コンパイラ / テストランナー設定**を第一選択にする（ルールを追加・変更した場合も、意図的違反フィクスチャを失敗させる**負の回帰テスト 1〜2 件**を併設し、設定上書きによるサイレント無効化を防ぐ）。
-3. ネイティブ機構で見ない層（テンプレート・CSSトークン・認可ラッパー・コード系マイグレーション・Write所有権等）のみ `scripts/project-checks/<name>.py`（または採用言語ネイティブ）を追加し、サイレントな壊れを防ぐ**最小単体テスト（1〜2件）**を併設して `harness.config.json` の `customChecks` へ登録する。
+3. ネイティブ機構で見ない層（テンプレート・CSSトークン・認可ラッパー・コード系マイグレーション・Write所有権等）のみ `scripts/project-checks/<name>.py`（または採用言語ネイティブ）を追加して `harness.config.json` の `customChecks` へ登録する。コメント・文字列・書式差ですり抜けない実装を選び（構文や依存を扱う場合は標準パーサ／AST の利用が有効）、未登録対象を拒否したうえで、誤検知・すり抜け双方を確認する**最小単体テスト（1〜2件）**を併設する。
 4. 機械化できた項目を `.ai-rules/20-project-mutable.md` から削除（卒業）し、`python3 scripts/sync_ai_rules.py` を実行する。
 5. 繰り返し発生する専門ワークフローは **Project Skill**（`.agents/skills/<name>/SKILL.md`）へ、移行期間中だけの手順は卒業条件付きの **Temporary Skill** へ切り出す（総数上限目安: 10個以内）。
 
@@ -38,6 +38,10 @@ description: 実行メトリクス（.harness/metrics.jsonl）や学習メモ（
   - 既存の `scripts/project-checks/*`、`customChecks`、Linter ルール、CI ゲートの**削除・緩和**
   - Core Rules / Core Skills の改訂（モデル進化で足場を削る場合を含む）
   - 削除・緩和を提案するときは、**対象ルールが不要である根拠（生メトリクス・検証結果）・影響・戻し方**を提示する。
+
+## Track C: ハーネス本体の現場最適化（人間承認が必要）
+- `.ai-rules/20-project-mutable.md` での回避が反復するような、ハーネス本体（`scripts/harness/*`・`00`・Core Skills・`harness.config.json`）に起因する現場特有の誤検知・摩擦・抜け漏れは、回避策を積み上げ続けず、人間承認のうえハーネス本体自体を現場向けに最適化し、`scripts/tests/` も更新して全通過させる。
+- 承認依頼時はハード停止基準に従い、**生根拠・案と代替案（現状維持案を含む）・影響範囲・戻し方**を提示する。
 
 ## 完了条件
 1. `python3 -m unittest discover -s scripts/tests -p "test_*.py" -v` が終了コード `0` で通過。

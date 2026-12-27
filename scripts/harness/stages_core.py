@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from .common import (
+    DEFAULT_E2E_TEST_REGEX,
+    DEFAULT_UNIT_TEST_REGEX,
     collect_files,
     count_lines,
     get_configured_slice_dirs,
@@ -44,8 +46,8 @@ def check_rules(root: Path, script_dir: Path) -> dict[str, Any]:
 
 
 def collect_slice_tests(root: Path, slice_abs: Path, slice_name: str, sdd: dict[str, Any]) -> dict[str, list[Path]]:
-    unit_re = re.compile(sdd.get("unitTestRegex") or r"(?:_test\.py$|\.(?:test|spec)\.(?:ts|tsx|js|jsx)$)")
-    e2e_re = re.compile(sdd.get("e2eTestRegex") or r"(?:_e2e_test\.py$|\.e2e\.(?:ts|tsx|js|jsx)$)")
+    unit_re = re.compile(sdd.get("unitTestRegex") or DEFAULT_UNIT_TEST_REGEX)
+    e2e_re = re.compile(sdd.get("e2eTestRegex") or DEFAULT_E2E_TEST_REGEX)
 
     unit_dirs = [slice_abs]
     if is_configured(sdd.get("unitTestDir")):
@@ -197,14 +199,26 @@ def check_trace(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     sdd = config.get("sdd") or {}
     spec_name = sdd.get("specFileName") or "SPEC.md"
     violations: list[dict[str, str]] = []
+    spec_ac_by_rel: dict[str, set[str]] = {}
+    covered_by_rel: dict[str, set[str]] = {}
+    name_to_rels: dict[str, list[str]] = {}
+    ac_to_rels: dict[str, list[str]] = {}
+    scanned_files: set[Path] = set()
+    root_res = root.resolve()
 
     for sl in slices:
-        spec_rel = f"{sl['relDir']}/{spec_name}"
+        rel_dir = sl["relDir"]
+        spec_rel = f"{rel_dir}/{spec_name}"
         spec_abs: Path = sl["absDir"] / spec_name
         if not spec_abs.exists():
             continue
         cleaned = re.sub(r"<!--[\s\S]*?-->", "", spec_abs.read_text(encoding="utf-8"))
         spec_ac_set = set(ac_re.findall(cleaned))
+        spec_ac_by_rel[rel_dir] = spec_ac_set
+        covered_by_rel[rel_dir] = set()
+        name_to_rels.setdefault(sl["name"], []).append(rel_dir)
+        for ac_id in spec_ac_set:
+            ac_to_rels.setdefault(ac_id, []).append(rel_dir)
         if not spec_ac_set:
             violations.append(
                 {
@@ -213,10 +227,11 @@ def check_trace(root: Path, config: dict[str, Any]) -> dict[str, Any]:
                 }
             )
 
-        covered: set[str] = set()
         tests = collect_slice_tests(root, sl["absDir"], sl["name"], sdd)
         for test_abs in tests["allTestFiles"]:
-            rel_file = test_abs.resolve().relative_to(root.resolve()).as_posix()
+            resolved = test_abs.resolve()
+            scanned_files.add(resolved)
+            rel_file = resolved.relative_to(root_res).as_posix()
             raw_lines = test_abs.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
             seen_orphans: set[str] = set()
             for idx, line in enumerate(raw_lines):
@@ -231,9 +246,70 @@ def check_trace(root: Path, config: dict[str, Any]) -> dict[str, Any]:
                                 }
                             )
                     else:
-                        covered.add(ac_id)
+                        covered_by_rel[rel_dir].add(ac_id)
 
-        for ac_id in sorted(spec_ac_set):
+    extra_dirs = tr.get("extraTestDirs") if isinstance(tr, dict) and isinstance(tr.get("extraTestDirs"), list) else []
+    if extra_dirs:
+        unit_re = re.compile(sdd.get("unitTestRegex") or DEFAULT_UNIT_TEST_REGEX)
+        e2e_re = re.compile(sdd.get("e2eTestRegex") or DEFAULT_E2E_TEST_REGEX)
+        qualified_re = re.compile(rf"(?<![A-Za-z0-9_/-])([A-Za-z0-9._-]+)[:/]({ac_source})(?![A-Za-z0-9_-])")
+        for extra_dir in extra_dirs:
+            if not is_configured(extra_dir):
+                continue
+            for test_abs in collect_files(root / normalize_rel_path(extra_dir)):
+                if not (unit_re.search(test_abs.name) or e2e_re.search(test_abs.name)):
+                    continue
+                resolved = test_abs.resolve()
+                if resolved in scanned_files:
+                    continue
+                scanned_files.add(resolved)
+                rel_file = resolved.relative_to(root_res).as_posix()
+                raw_lines = test_abs.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
+                seen_q_orphans: set[tuple[str, str]] = set()
+                seen_u_orphans: set[str] = set()
+                for idx, line in enumerate(raw_lines):
+                    consumed_spans: list[tuple[int, int]] = []
+                    for qm in qualified_re.finditer(line):
+                        slice_token, ac_id = qm.group(1), qm.group(2)
+                        if slice_token not in name_to_rels:
+                            continue
+                        consumed_spans.append(qm.span())
+                        for rel_dir in name_to_rels[slice_token]:
+                            if ac_id in spec_ac_by_rel.get(rel_dir, set()):
+                                covered_by_rel[rel_dir].add(ac_id)
+                            elif (rel_dir, ac_id) not in seen_q_orphans:
+                                seen_q_orphans.add((rel_dir, ac_id))
+                                spec_rel = f"{rel_dir}/{spec_name}"
+                                violations.append(
+                                    {
+                                        "msg": f"{rel_file}:{idx + 1}: {spec_rel} に存在しない受け入れ基準 ID '{ac_id}' を参照しています",
+                                        "fix": f"{spec_rel} に '{ac_id}' を定義するか、廃止された受け入れ基準のテスト参照を整理してください",
+                                    }
+                                )
+                    for um in ac_re.finditer(line):
+                        us, ue = um.span()
+                        if any(cs <= us and ue <= ce for cs, ce in consumed_spans):
+                            continue
+                        ac_id = um.group(0)
+                        owners = ac_to_rels.get(ac_id, [])
+                        if len(owners) == 1:
+                            covered_by_rel[owners[0]].add(ac_id)
+                        elif len(owners) == 0 and ac_id not in seen_u_orphans:
+                            seen_u_orphans.add(ac_id)
+                            violations.append(
+                                {
+                                    "msg": f"{rel_file}:{idx + 1}: いずれの {spec_name} にも存在しない受け入れ基準 ID '{ac_id}' を参照しています",
+                                    "fix": f"対象スライスの {spec_name} に '{ac_id}' を定義するか、廃止された受け入れ基準のテスト参照を整理してください",
+                                }
+                            )
+
+    for sl in slices:
+        rel_dir = sl["relDir"]
+        if rel_dir not in spec_ac_by_rel:
+            continue
+        spec_rel = f"{rel_dir}/{spec_name}"
+        covered = covered_by_rel.get(rel_dir, set())
+        for ac_id in sorted(spec_ac_by_rel[rel_dir]):
             if ac_id not in covered:
                 violations.append(
                     {

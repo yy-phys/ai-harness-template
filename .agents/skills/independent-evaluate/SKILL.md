@@ -24,7 +24,7 @@ description: 実装文脈から切り離した独立評価として、SPEC・DES
 
 ## 評価対象の生素材
 1. 仕様・規範: 対象スライスの `SPEC.md`、`docs/PRODUCT_SPEC.md`、`harness.config.json`（`profile`）、`DESIGN.md`（`web-ui` の UI 変更時）
-2. 変更内容: 未コミット変更時は `git diff`、ブランチ比較時は `git diff <base>...HEAD`、および `python3 scripts/verify_task.py --review-surface`
+2. 変更内容: 未コミット変更時は `git diff`、ブランチ比較時は `git diff <base>...HEAD`、および `python3 scripts/verify_task.py --review-surface`（補助として `python3 scripts/verify_task.py --eval-bundle`〔ブランチ比較時は `--base=<ref>` 付き〕で Review Surface・`git diff --stat`・関連 `SPEC.md` 一覧・`check_harness --all` を一括出力可）
 3. 検証結果: `check:harness`・静的検証・単体/結合テスト・外部入口 E2E の実際の実行出力
 4. 実行時証跡（`profile` 別）:
    - **`web-ui`:** Desktop / Mobile の実スクリーンショット（マルチテーマ対応時は全テーマ網羅）、アクセシビリティ監査結果、コンソール/ネットワークエラーログ、動的描画（Canvas/SVG 等）の実描画結果

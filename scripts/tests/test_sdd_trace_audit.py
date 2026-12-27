@@ -13,6 +13,7 @@ from helpers import (
     cleanup_workspace,
     make_workspace,
     read_metrics,
+    run_git,
     run_inproc,
     run_py,
     write_json,
@@ -276,6 +277,97 @@ class TestSddTraceAudit(unittest.TestCase):
             short_allow = run_inproc(CHECK_HARNESS, root, ["--only=custom"])
             self.assertEqual(short_allow.returncode, 1)
             self.assertIn("harness-allow の理由が不足しています", short_allow.stderr)
+        finally:
+            cleanup_workspace(root)
+
+    def test_migration_immutability_blocks_modify_and_delete(self) -> None:
+        root = make_workspace(
+            {
+                "harness.config.json": json.dumps(base_config()),
+                "migrations/0001_init.sql": "CREATE TABLE items (id INT PRIMARY KEY);\n",
+            }
+        )
+        try:
+            self.assertEqual(run_git(root, ["init", "-b", "main"]).returncode, 0)
+            self.assertEqual(run_git(root, ["add", "-A"]).returncode, 0)
+            self.assertEqual(run_git(root, ["commit", "-m", "init"]).returncode, 0)
+
+            mig = root / "migrations/0001_init.sql"
+            mig.write_text("CREATE TABLE items (id INT PRIMARY KEY, name TEXT);\n", encoding="utf-8")
+            mod_fail = run_inproc(CHECK_HARNESS, root, ["--only=migration-safety"])
+            self.assertEqual(mod_fail.returncode, 1)
+            self.assertIn("確定済みマイグレーションファイルが改変されています", mod_fail.stderr)
+
+            mig.write_text("-- harness-allow: ok\nCREATE TABLE items (id INT PRIMARY KEY, name TEXT);\n", encoding="utf-8")
+            short_fail = run_inproc(CHECK_HARNESS, root, ["--only=migration-safety"])
+            self.assertEqual(short_fail.returncode, 1)
+            self.assertIn("harness-allow の理由が不足しています", short_fail.stderr)
+
+            mig.write_text(
+                "-- harness-allow: 人間承認済みの初期スキーマ修正\nCREATE TABLE items (id INT PRIMARY KEY, name TEXT);\n",
+                encoding="utf-8",
+            )
+            allow_ok = run_inproc(CHECK_HARNESS, root, ["--only=migration-safety"])
+            self.assertEqual(allow_ok.returncode, 0, allow_ok.stderr)
+            self.assertIn("[INFO] harness-allow 検出 (1件)", allow_ok.stdout)
+
+            mig.unlink()
+            del_fail = run_inproc(CHECK_HARNESS, root, ["--only=migration-safety"])
+            self.assertEqual(del_fail.returncode, 1)
+            self.assertIn("確定済みマイグレーションファイルが削除されています", del_fail.stderr)
+
+            write_json(
+                root / "harness.config.json",
+                base_config({"migrationSafety": {"enabled": True, "checkImmutability": False}}),
+            )
+            opt_out = run_inproc(CHECK_HARNESS, root, ["--only=migration-safety"])
+            self.assertEqual(opt_out.returncode, 0, opt_out.stderr)
+            self.assertIn("[SKIP] migration-safety:", opt_out.stdout)
+        finally:
+            cleanup_workspace(root)
+
+    def test_trace_extra_test_dirs_qualified_unique_ambiguous_and_orphan(self) -> None:
+        root = make_workspace(
+            {
+                "harness.config.json": json.dumps(
+                    base_config(
+                        {
+                            "trace": {"enabled": True, "extraTestDirs": ["tests/integration"]},
+                            "sdd": {"unitTestRegex": r"_test\.py$", "e2eTestRegex": r"_e2e_test\.py$"},
+                        }
+                    )
+                ),
+                "docs/PRODUCT_SPEC.md": "# Product\n",
+                "src/features/alpha/SPEC.md": "# Alpha\n- AC-01: shared id\n- AC-02: unique alpha\n",
+                "src/features/beta/SPEC.md": "# Beta\n- AC-01: shared id\n- AC-03: unique beta\n",
+                "tests/integration/cross_e2e_test.py": (
+                    "# alpha:AC-01 and beta/AC-01 and AC-02\n"
+                    "# ambiguous bare AC-01 must not double-count alone\n"
+                ),
+            }
+        )
+        try:
+            miss_beta = run_inproc(CHECK_HARNESS, root, ["--only=trace"])
+            self.assertEqual(miss_beta.returncode, 1)
+            self.assertIn("src/features/beta/SPEC.md の受け入れ基準 'AC-03'", miss_beta.stderr)
+            self.assertNotIn("'AC-01'", miss_beta.stderr)
+            self.assertNotIn("'AC-02'", miss_beta.stderr)
+
+            # Ambiguous unqualified AC-01 alone does NOT cover alpha or beta
+            (root / "tests/integration/cross_e2e_test.py").write_text("# AC-01 AC-02 AC-03\n", encoding="utf-8")
+            ambig = run_inproc(CHECK_HARNESS, root, ["--only=trace"])
+            self.assertEqual(ambig.returncode, 1)
+            self.assertIn("src/features/alpha/SPEC.md の受け入れ基準 'AC-01'", ambig.stderr)
+            self.assertIn("src/features/beta/SPEC.md の受け入れ基準 'AC-01'", ambig.stderr)
+
+            # Qualified + unique orphan checks
+            (root / "tests/integration/cross_e2e_test.py").write_text(
+                "# alpha:AC-01 beta/AC-01 AC-02 AC-03 alpha:AC-99 AC-88\n", encoding="utf-8"
+            )
+            orphan = run_inproc(CHECK_HARNESS, root, ["--only=trace"])
+            self.assertEqual(orphan.returncode, 1)
+            self.assertIn("存在しない受け入れ基準 ID 'AC-99'", orphan.stderr)
+            self.assertIn("存在しない受け入れ基準 ID 'AC-88'", orphan.stderr)
         finally:
             cleanup_workspace(root)
 

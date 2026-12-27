@@ -8,9 +8,12 @@ from pathlib import Path
 from typing import Any
 
 from .common import (
+    DEFAULT_E2E_TEST_REGEX,
+    DEFAULT_UNIT_TEST_REGEX,
     compile_slice_path_patterns,
     get_configured_slice_dirs,
     is_configured,
+    is_harness_meta_path,
     match_slice_from_patterns,
     normalize_rel_path,
 )
@@ -125,6 +128,24 @@ def _matches_prefix(file_rel: str, norm_path: str) -> bool:
     return file_rel == norm_path or file_rel.startswith(f"{norm_path}/")
 
 
+def _get_public_api_files(config: dict[str, Any]) -> set[str]:
+    b = config.get("boundary") or {}
+    raw_apis = b.get("publicApiFiles") if isinstance(b.get("publicApiFiles"), list) else []
+    return {f.strip("/") for f in raw_apis if is_configured(f)}
+
+
+def _is_public_api_file(rel_file: str, slice_prefixes: list[str], api_exact: set[str]) -> bool:
+    if not slice_prefixes or not api_exact:
+        return False
+    for sp in slice_prefixes:
+        if not rel_file.startswith(sp):
+            continue
+        parts = rel_file[len(sp) :].split("/")
+        if len(parts) == 2 and parts[0] and not parts[0].startswith(".") and not parts[0].startswith("_") and parts[1] in api_exact:
+            return True
+    return False
+
+
 def classify_changes(root: Path, changed_files: list[str], config: dict[str, Any]) -> tuple[list[str], list[str]]:
     b = config.get("boundary") or {}
     sdd = config.get("sdd") or {}
@@ -163,11 +184,13 @@ def classify_changes(root: Path, changed_files: list[str], config: dict[str, Any
 
     full_reasons: list[str] = []
     slice_set: set[str] = set()
+    api_exact = _get_public_api_files(config)
 
     for f in changed_files:
         if (
             f in full_trigger_exact
             or any(_matches_prefix(f, p) for p in full_trigger_dirs)
+            or _is_public_api_file(f, slice_prefixes, api_exact)
             or AUTH_PATH_RE.search(f) is not None
             or SQL_OR_MIGRATION_RE.search(f) is not None
         ):
@@ -210,8 +233,8 @@ def print_review_surface(
     b = config.get("boundary") or {}
     sdd = config.get("sdd") or {}
     spec_name = sdd.get("specFileName") or "SPEC.md"
-    unit_re = re.compile(sdd.get("unitTestRegex") or r"(?:_test\.py$|\.(?:test|spec)\.(?:ts|tsx|js|jsx)$)")
-    e2e_re = re.compile(sdd.get("e2eTestRegex") or r"(?:_e2e_test\.py$|\.e2e\.(?:ts|tsx|js|jsx)$)")
+    unit_re = re.compile(sdd.get("unitTestRegex") or DEFAULT_UNIT_TEST_REGEX)
+    e2e_re = re.compile(sdd.get("e2eTestRegex") or DEFAULT_E2E_TEST_REGEX)
     product_spec = (
         normalize_rel_path(sdd["productSpecPath"])
         if is_configured(sdd.get("productSpecPath"))
@@ -220,14 +243,24 @@ def print_review_surface(
     slice_prefixes = [f"{d}/" for d in get_configured_slice_dirs(config)]
     slice_root_prefixes = [f"{d}/" for d in get_slice_roots(config)]
     compiled_patterns = compile_slice_path_patterns(config)
-    raw_apis = b.get("publicApiFiles") if isinstance(b.get("publicApiFiles"), list) else []
-    api_exact = {f.strip("/") for f in raw_apis if is_configured(f)}
+    api_exact = _get_public_api_files(config)
     configured_triggers = get_configured_trigger_paths(config)
-    config_exact = {"harness.config.json", "AGENTS.md"}
+    shared_dep_paths = [
+        normalize_rel_path(p)
+        for p in [
+            b.get("sharedDir"),
+            b.get("sharedUiDir"),
+            b.get("sharedDomainDir"),
+            b.get("appDir"),
+            *configured_triggers,
+        ]
+        if is_configured(p) and normalize_rel_path(p)
+    ]
 
     specs: list[str] = []
     contracts: list[str] = []
-    security: list[str] = []
+    auth_guards: list[str] = []
+    shared_deps: list[str] = []
     spec_less_tests: list[str] = []
     internal_count = 0
 
@@ -238,20 +271,10 @@ def print_review_surface(
             or f.endswith(f"/{spec_name}")
             or f.startswith("docs/decisions/")
         )
-        is_public_api = bool(slice_prefixes and api_exact) and any(
-            f.startswith(sp) and len(f[len(sp) :].split("/")) == 2 and f[len(sp) :].split("/")[1] in api_exact
-            for sp in slice_prefixes
-        )
+        is_public_api = _is_public_api_file(f, slice_prefixes, api_exact)
         is_contract = is_public_api or SQL_OR_MIGRATION_RE.search(f) is not None
-        is_sec_cfg = (
-            AUTH_PATH_RE.search(f) is not None
-            or f in config_exact
-            or any(_matches_prefix(f, p) for p in configured_triggers)
-            or f.startswith(".ai-rules/")
-            or f.startswith(".agents/skills/")
-            or f.startswith(".github/")
-            or f.startswith("scripts/")
-        )
+        is_auth_guard = AUTH_PATH_RE.search(f) is not None or is_harness_meta_path(f)
+        is_shared_dep = any(_matches_prefix(f, p) for p in shared_dep_paths)
 
         is_existing_test_edit = False
         if f in modified_tracked and (unit_re.search(base) or e2e_re.search(base)):
@@ -273,8 +296,10 @@ def print_review_surface(
             specs.append(f)
         elif is_contract:
             contracts.append(f)
-        elif is_sec_cfg:
-            security.append(f)
+        elif is_auth_guard:
+            auth_guards.append(f)
+        elif is_shared_dep:
+            shared_deps.append(f)
         elif is_existing_test_edit:
             spec_less_tests.append(f)
         else:
@@ -284,7 +309,8 @@ def print_review_surface(
     print("[verify:task] Review Surface (人間レビュー優先面 / 機械検証面):")
     print(f"  - 仕様・Why ({len(specs)}): {fmt(specs)}")
     print(f"  - 公開契約・DB変更 ({len(contracts)}): {fmt(contracts)}")
-    print(f"  - 認可・設定・ガード ({len(security)}): {fmt(security)}")
+    print(f"  - 認可・ガード・ルール ({len(auth_guards)}): {fmt(auth_guards)}")
+    print(f"  - 共有領域・依存・構成 ({len(shared_deps)}): {fmt(shared_deps)}")
     drift_label = f"[要確認] {', '.join(spec_less_tests)}" if spec_less_tests else "なし"
     print(f"  - 仕様未変更の既存テスト変更 ({len(spec_less_tests)}): {drift_label}")
     print(f"  - スライス内部実装・新規/同期テスト: {internal_count} ファイル（ハーネス＋自動テストで検証）")
@@ -329,13 +355,16 @@ def print_review_surface(
             "#### 2. Public Contracts & DB Schema / Migrations",
             md_list(contracts),
             "",
-            f"#### 3. Auth, Guards & Configuration (New `harness-allow` lines: {allow_adds})",
-            md_list(security),
+            f"#### 3. Auth, Guards & Rules (New `harness-allow` lines: {allow_adds})",
+            md_list(auth_guards),
             "",
-            "#### 4. Existing Tests Modified/Deleted Without Spec Change (Oracle Drift Check)",
+            "#### 4. Shared Areas, Dependencies & Build Config",
+            md_list(shared_deps),
+            "",
+            "#### 5. Existing Tests Modified/Deleted Without Spec Change",
             md_list(spec_less_tests, "_None_"),
             "",
-            "#### 5. Machine-Verified Slice Internals & New/Synced Tests",
+            "#### 6. Machine-Verified Slice Internals & New/Synced Tests",
             f"- **{internal_count}** file(s) covered by `check:harness` + `verify:full`",
             "",
         ]

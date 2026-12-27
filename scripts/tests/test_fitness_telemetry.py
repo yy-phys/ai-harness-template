@@ -279,6 +279,72 @@ class TestFitnessAndTelemetry(unittest.TestCase):
         finally:
             cleanup_workspace(root)
 
+    def test_fitness_excludes_tests_from_ratios_and_harness_from_escalation(self) -> None:
+        root = make_workspace(
+            {
+                "harness.config.json": json.dumps(
+                    base_config(
+                        {
+                            "fitness": {
+                                "enabled": True,
+                                "maxFilesPerSlice": 1,
+                                "maxFileLines": 5,
+                                "maxSharedRatio": 0.45,
+                                "maxFullEscalationRate": 0.5,
+                                "minTelemetryRuns": 2,
+                            },
+                            "telemetry": {"enabled": False},
+                        }
+                    )
+                ),
+                "src/features/a/a.ts": "export const a = 1;\n",
+                "src/features/a/a.test.ts": "\n".join(f"// line {i}" for i in range(8)),
+                "src/features/b/b.ts": "export const b = 1;\n",
+                "src/features/c/c.ts": "export const c = 1;\n",
+                "src/features/d/d.ts": "export const d = 1;\n",
+                "src/features/e/e.ts": "export const e = 1;\n",
+                "src/features/f/f.ts": "export const f = 1;\n",
+                "src/features/g/g.ts": "export const g = 1;\n",
+                "src/shared/s1.ts": "export const s1 = 1;\n",
+                "src/shared/s2.ts": "export const s2 = 1;\n",
+                "src/shared/s3.ts": "export const s3 = 1;\n",
+                # Many test files in shared must NOT inflate sharedRatio
+                **{f"src/shared/s{i}.test.ts": "// test\n" for i in range(1, 10)},
+            }
+        )
+        try:
+            metrics = [
+                {
+                    "tool": "verify-task",
+                    "mode": "changed",
+                    "escalated": True,
+                    "fullReasons": ["harness.config.json", "scripts/project-checks/check_x.py"],
+                    "ok": True,
+                },
+                {
+                    "tool": "verify-task",
+                    "mode": "changed",
+                    "escalated": True,
+                    "fullReasons": [".ai-rules/10-project-config.md"],
+                    "ok": True,
+                },
+                {"tool": "verify-task", "mode": "changed", "escalated": False, "ok": True},
+                {"tool": "verify-task", "mode": "changed", "escalated": False, "ok": True},
+            ]
+            metrics_path = root / ".harness" / "metrics.jsonl"
+            metrics_path.parent.mkdir(parents=True, exist_ok=True)
+            metrics_path.write_text("\n".join(json.dumps(m) for m in metrics) + "\n", encoding="utf-8")
+
+            res = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertNotIn("ファイル数が閾値を超えています", res.stdout)
+            self.assertNotIn("共有領域のファイル比率が高くなっています", res.stdout)
+            self.assertNotIn("verify:full 昇格率が閾値を超えています", res.stdout)
+            # Test file line count is still checked
+            self.assertIn("src/features/a/a.test.ts (8行)", res.stdout)
+        finally:
+            cleanup_workspace(root)
+
 
 if __name__ == "__main__":
     unittest.main()

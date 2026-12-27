@@ -12,7 +12,16 @@ from typing import Any
 
 sys.dont_write_bytecode = True
 
-from harness.common import PLACEHOLDER_RE, append_metric, get_configured_slice_dirs, list_slices, resolve_root
+from harness.common import (
+    PLACEHOLDER_RE,
+    append_metric,
+    get_configured_slice_dirs,
+    is_configured,
+    list_slices,
+    normalize_rel_path,
+    resolve_root,
+    should_skip_step_for_env,
+)
 from harness.review_surface import classify_changes, collect_changed_files, print_review_surface
 
 SLICE_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
@@ -65,6 +74,83 @@ def _execute(root: Path, name: str, cmd: str, dry_run: bool, step_results: list[
     return {"ok": True, "sec": sec}
 
 
+def _run_eval_bundle(
+    root: Path,
+    script_dir: Path,
+    changed_files: list[str],
+    config: dict[str, Any],
+    base_ref: str | None,
+    used_fallback: bool,
+) -> int:
+    print("\n[eval-bundle] git diff --stat:")
+    diff_cmds = (
+        [["diff", "--stat", f"{base_ref}...HEAD"]]
+        if base_ref
+        else (
+            [["diff", "--stat", "HEAD~1..HEAD"]]
+            if used_fallback
+            else [["diff", "--stat"], ["diff", "--cached", "--stat"]]
+        )
+    )
+    printed_diff = False
+    for d_args in diff_cmds:
+        proc = subprocess.run(
+            ["git", "-c", "core.quotepath=false", *d_args],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            print(proc.stdout.rstrip())
+            printed_diff = True
+    if not printed_diff:
+        print("  (no tracked diff)")
+
+    sdd = config.get("sdd") or {}
+    spec_name = sdd.get("specFileName") or "SPEC.md"
+    product_spec = (
+        normalize_rel_path(sdd["productSpecPath"])
+        if is_configured(sdd.get("productSpecPath"))
+        else "docs/PRODUCT_SPEC.md"
+    )
+    _, slices = classify_changes(root, changed_files, config)
+    slice_set = set(slices)
+    spec_candidates: set[str] = set()
+    for rel in (product_spec, "DESIGN.md"):
+        if (root / rel).exists():
+            spec_candidates.add(rel)
+    for sl_info in list_slices(root, config):
+        if sl_info["name"] in slice_set:
+            spec_rel = f"{sl_info['relDir']}/{spec_name}"
+            if (root / spec_rel).exists():
+                spec_candidates.add(spec_rel)
+    for f in changed_files:
+        if (f == spec_name or f.endswith(f"/{spec_name}")) and (root / f).exists():
+            spec_candidates.add(f)
+
+    print("\n[eval-bundle] 関連仕様 (SPEC):")
+    if spec_candidates:
+        for sp in sorted(spec_candidates):
+            print(f"  - {sp}")
+    else:
+        print("  (none)")
+
+    print("\n[eval-bundle] check_harness --all:", flush=True)
+    local_check = root / "scripts" / "check_harness.py"
+    check_script = local_check if local_check.exists() else script_dir / "check_harness.py"
+    chk_env = dict(os.environ)
+    chk_env.pop("HARNESS_ROOT", None)
+    chk_env["PYTHONDONTWRITEBYTECODE"] = "1"
+    chk_env["HARNESS_NO_TELEMETRY"] = "1"
+    proc = subprocess.run(
+        [sys.executable, str(check_script), f"--root={root}", "--all"],
+        cwd=str(root),
+        env=chk_env,
+    )
+    print(f"\n[eval-bundle] check_harness exit={proc.returncode}")
+    return 0
+
+
 def main() -> int:
     argv = sys.argv[1:]
     script_dir = Path(__file__).resolve().parent
@@ -73,8 +159,9 @@ def main() -> int:
     base_ref = base_arg[len("--base=") :] if base_arg else None
     dry_run = "--dry-run" in argv
     github_summary = "--github-summary" in argv
+    eval_bundle = "--eval-bundle" in argv
     review_only = "--review-surface" in argv or github_summary
-    changed_mode = "--changed" in argv or review_only
+    changed_mode = "--changed" in argv or review_only or eval_bundle
     positional = [a for a in argv if not a.startswith("--")]
     explicit_slice = positional[0] if positional else None
 
@@ -104,6 +191,8 @@ def main() -> int:
         except RuntimeError as err:
             return _fail(str(err))
         print_review_surface(root, changed_files, modified_tracked, config, base_ref, used_fallback, github_summary)
+        if eval_bundle:
+            return _run_eval_bundle(root, script_dir, changed_files, config, base_ref, used_fallback)
         if review_only:
             return 0
         full_reasons, slices = classify_changes(root, changed_files, config)
@@ -124,6 +213,7 @@ def main() -> int:
                 "tool": "verify-task",
                 "mode": "changed",
                 "escalated": True,
+                "escalatedTo": "verify-full",
                 "fullReasons": full_reasons[:20],
                 "slices": slices,
                 "ok": proc.returncode == 0,
@@ -179,6 +269,10 @@ def main() -> int:
                 f"ステップ '{name}' に未置換のプレースホルダが残っています: {cmd_text}",
                 "harness.config.json の verify.task を実コマンドへ置換してください（不要なステップは null）",
             )
+        skip_reason = should_skip_step_for_env(step, cmd_text)
+        if skip_reason:
+            print(f"[SKIP] {name} ({skip_reason})")
+            continue
         if "{slice}" in cmd_text:
             if not target_slices:
                 return _fail(

@@ -66,6 +66,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                 "src/features/tasks/tasks_test.go": "package tasks\n",
                 "src/features/calc-core/api.go": "package calccore\n",
                 "src/features/author/api.go": "package author\n",
+                "src/features/author/service.go": "package author\n",
                 "src/features/receipt/SPEC.md": "# receipt\n- [ ] AC-01: ok\n",
                 "src/features/receipt/receipt_test.go": "package receipt\n",
             }
@@ -82,13 +83,25 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             self.assertIn("[SKIP] e2e-slice (sdd.e2eExemptSlices)", exempt.stdout)
             self.assertNotIn("RUN:e2e:calc-core", exempt.stdout)
 
-            # 2. 'author' does NOT falsely trigger auth escalation
-            with (root / "src/features/author/api.go").open("a", encoding="utf-8") as fh:
+            # 2. 'author' non-public file does NOT falsely trigger auth escalation; publicApiFiles DOES escalate
+            with (root / "src/features/author/service.go").open("a", encoding="utf-8") as fh:
                 fh.write("// tweak\n")
             author = run_inproc(VERIFY_TASK, root, ["--changed"])
             self.assertEqual(author.returncode, 0, author.stderr)
             self.assertIn("RUN:unit:author", author.stdout)
             self.assertNotIn("verify:full へ昇格", author.stdout)
+            self.assertEqual(run_git(root, ["checkout", "--", "src/features/author/service.go"]).returncode, 0)
+
+            with (root / "src/features/author/api.go").open("a", encoding="utf-8") as fh:
+                fh.write("// public api change\n")
+            api_esc = run_inproc(VERIFY_TASK, root, ["--changed"])
+            self.assertEqual(api_esc.returncode, 0, api_esc.stderr)
+            self.assertIn("verify:full へ昇格", api_esc.stdout)
+            self.assertIn("RUN:full-escalated", api_esc.stdout)
+            self.assertEqual(
+                [e for e in read_metrics(root) if e["tool"] == "verify-task" and e.get("escalated")][-1].get("escalatedTo"),
+                "verify-full",
+            )
             self.assertEqual(run_git(root, ["checkout", "--", "src/features/author/api.go"]).returncode, 0)
 
             # 3. fullTriggerPaths & SQL escalate
@@ -135,10 +148,29 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             self.assertEqual(surf.returncode, 0, surf.stderr)
             self.assertIn("仕様・Why (1): src/features/tasks/SPEC.md", surf.stdout)
             self.assertIn("公開契約・DB変更 (1): src/features/tasks/api.go", surf.stdout)
-            self.assertIn("認可・設定・ガード (1): manifest.toml", surf.stdout)
+            self.assertIn("認可・ガード・ルール (0): なし", surf.stdout)
+            self.assertIn("共有領域・依存・構成 (1): manifest.toml", surf.stdout)
             self.assertIn("仕様未変更の既存テスト変更 (1): [要確認] src/features/receipt/receipt_test.go", surf.stdout)
             self.assertIn("::warning file=src/features/receipt/receipt_test.go::", surf.stdout)
-            self.assertIn("New `harness-allow` lines: 2)", summary_file.read_text(encoding="utf-8"))
+            summary_text = summary_file.read_text(encoding="utf-8")
+            self.assertIn("New `harness-allow` lines: 2)", summary_text)
+            self.assertIn("#### 4. Shared Areas, Dependencies & Build Config", summary_text)
+
+            # 5b. --eval-bundle prints review surface, diff stat, relevant specs, check_harness output, no telemetry
+            before_bundle = read_metrics(root)
+            bundle = run_inproc(VERIFY_TASK, root, ["--eval-bundle"])
+            self.assertEqual(bundle.returncode, 0, bundle.stderr)
+            for marker in (
+                "Review Surface",
+                "[eval-bundle] git diff --stat:",
+                "[eval-bundle] 関連仕様 (SPEC):",
+                "docs/PRODUCT_SPEC.md",
+                "src/features/tasks/SPEC.md",
+                "[eval-bundle] check_harness --all:",
+                "[eval-bundle] check_harness exit=",
+            ):
+                self.assertIn(marker, bundle.stdout)
+            self.assertEqual(read_metrics(root), before_bundle)
 
             # 6. Deleting tracked test without SPEC change triggers Oracle Drift
             (root / "src/features/receipt/receipt_test.go").unlink()
@@ -262,7 +294,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                 fh.write("\n# updated\n")
             vt = run_inproc(VERIFY_TASK, root, ["--changed"])
             self.assertEqual(vt.returncode, 0, vt.stderr)
-            self.assertIn("認可・設定・ガード (1): .agents/skills/custom-flow/SKILL.md", vt.stdout)
+            self.assertIn("認可・ガード・ルール (1): .agents/skills/custom-flow/SKILL.md", vt.stdout)
             self.assertIn("RUN:unit:tasks", vt.stdout)
             self.assertNotIn("verify:full へ昇格", vt.stdout)
 
@@ -281,6 +313,32 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             trimmed = read_metrics(root)
             self.assertEqual(len(trimmed), 3)
             self.assertEqual([e["tool"] for e in trimmed], ["check-harness", "check-harness", "verify-full"])
+
+            # Verify ciOnly & optionalInLocal skip locally and execute when CI=true
+            write_json(
+                root / "harness.config.json",
+                base_config(
+                    {
+                        "verify": {
+                            "full": [
+                                {"name": "ci-only", "cmd": "printf 'RUN:ci-only\\n'", "ciOnly": True},
+                                {"name": "opt-missing", "cmd": "definitely-missing-harness-bin-xyz", "optionalInLocal": True},
+                                {"name": "always", "cmd": "printf 'RUN:always\\n'"},
+                            ]
+                        }
+                    }
+                ),
+            )
+            local_res = run_inproc(VERIFY_FULL, root, [], {"CI": ""})
+            self.assertEqual(local_res.returncode, 0, local_res.stderr)
+            self.assertIn("[SKIP] ci-only (ciOnly)", local_res.stdout)
+            self.assertIn("[SKIP] opt-missing (optionalInLocal:", local_res.stdout)
+            self.assertIn("RUN:always", local_res.stdout)
+
+            ci_res = run_inproc(VERIFY_FULL, root, [], {"CI": "true"})
+            self.assertEqual(ci_res.returncode, 1)
+            self.assertIn("RUN:ci-only", ci_res.stdout)
+            self.assertIn("opt-missing", ci_res.stderr)
         finally:
             cleanup_workspace(root)
 

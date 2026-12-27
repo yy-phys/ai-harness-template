@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import patch
+import os
 import sys
 import unittest
 
@@ -10,7 +12,7 @@ from helpers import SCRIPTS_DIR, base_config, cleanup_workspace, make_workspace
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from harness.common import check_allow_directive
+from harness.common import check_allow_directive, is_harness_meta_path, should_skip_step_for_env
 from harness.config import get_profile, get_profiles, has_profile, validate_config, validate_profile_value
 from harness.protected_paths import CORE_PROTECTED_PATHS, PROJECT_CONFIG_PATHS, filter_protected, matches_pattern
 from harness.review_surface import ALLOW_ADD_RE, classify_changes
@@ -114,7 +116,8 @@ class TestUnitCore(unittest.TestCase):
             full_reasons, slices = classify_changes(
                 root,
                 [
-                    "apps/web/features/deleted-slice/index.ts",
+                    "apps/web/features/deleted-slice/internal.ts",
+                    "apps/web/features/tasks/internal.ts",
                     "apps/web/features/tasks/index.ts",
                     "templates/audit.html",
                     "templates/unregistered.html",
@@ -125,7 +128,10 @@ class TestUnitCore(unittest.TestCase):
                 cfg,
             )
             self.assertEqual(slices, ["audit", "tasks"])
-            self.assertEqual(full_reasons, ["security/rbac/policy.py", ".github/workflows/harness-guard.yml"])
+            self.assertEqual(
+                full_reasons,
+                ["apps/web/features/tasks/index.ts", "security/rbac/policy.py", ".github/workflows/harness-guard.yml"],
+            )
         finally:
             cleanup_workspace(root)
 
@@ -149,6 +155,31 @@ class TestUnitCore(unittest.TestCase):
         self.assertIsNotNone(ALLOW_ADD_RE.search("+-- harness-allow: backfill done"))
         self.assertIsNone(ALLOW_ADD_RE.search("+++ b/src/file.ts"))
         self.assertIsNone(ALLOW_ADD_RE.search("-// harness-allow: removed"))
+
+    def test_harness_meta_path_and_env_step_skip_flags(self) -> None:
+        self.assertTrue(is_harness_meta_path("harness.config.json"))
+        self.assertTrue(is_harness_meta_path("AGENTS.md"))
+        self.assertTrue(is_harness_meta_path(".ai-rules/10-project-config.md"))
+        self.assertTrue(is_harness_meta_path("scripts/project-checks/check_x.py"))
+        self.assertTrue(is_harness_meta_path(".github/workflows/ci.yml"))
+        self.assertFalse(is_harness_meta_path("src/shared/util.ts"))
+        self.assertFalse(is_harness_meta_path("manifest.toml"))
+
+        with patch.dict(os.environ, {"CI": ""}, clear=False):
+            self.assertEqual(should_skip_step_for_env({"ciOnly": True}, "echo hi"), "ciOnly")
+            skip_missing = should_skip_step_for_env(
+                {"optionalInLocal": True}, "FOO=1 env definitely-missing-harness-bin-xyz --flag"
+            )
+            self.assertIsNotNone(skip_missing)
+            self.assertIn("definitely-missing-harness-bin-xyz", skip_missing or "")
+            self.assertIsNone(should_skip_step_for_env({"optionalInLocal": True}, "python3 --version"))
+            self.assertIsNone(should_skip_step_for_env({"optionalInLocal": True}, "test -z ''"))
+
+        with patch.dict(os.environ, {"CI": "true"}, clear=False):
+            self.assertIsNone(should_skip_step_for_env({"ciOnly": True}, "echo hi"))
+            self.assertIsNone(
+                should_skip_step_for_env({"optionalInLocal": True}, "definitely-missing-harness-bin-xyz")
+            )
 
 
 if __name__ == "__main__":

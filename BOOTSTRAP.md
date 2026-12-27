@@ -26,7 +26,7 @@
     - `web-ui`: **Python Playwright（`pytest` + `pytest-playwright` + `axe-playwright-python`）** を標準推奨（Node.js 不要。他ツールも差替可）＋スクショ補助 `scripts/capture_screenshots.py`。
     - `backend-api`: 実起動サーバ＋実DBの HTTP/RPC 結合 E2E＋`/healthz`。
     - `cli-tool`: 実プロセス実行 E2E（終了コード・stdout/stderr・パイプ・異常引数）。ライブラリ等で E2E 不要なら `sdd.requireE2eTest: false`。
-  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む、`verify.full` の `security` スロットには依存脆弱性監査コマンド `cargo audit` / `pip-audit` / `govulncheck ./...` / `npm audit` 等、不要時は `null`〕、および `verify.fullTriggerPaths`〔依存マニフェスト・lockfile・主要設定・コード系マイグレーション・名前に `auth` を含まない認証/認可ファイルを登録。前方一致パス・glob非対応〕）。
+  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む、`verify.full` の `security` スロットには依存脆弱性監査コマンド `cargo audit` / `pip-audit` / `govulncheck ./...` / `npm audit` 等。ローカル未導入でも CI で実行を担保する場合は `optionalInLocal: true` または `ciOnly: true` を指定可、不要時は `null`〕、および `verify.fullTriggerPaths`〔依存マニフェスト・lockfile・主要設定・コード系マイグレーション・名前に `auth` を含まない認証/認可ファイルを登録。前方一致パス・glob非対応〕）。
   - CI設定・エージェント入口（Python バージョン、対象言語ツールチェーン、マニフェスト、インストール・E2E導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` 非自動読込エージェント時の入口ファイル〔例: `CLAUDE.md`〕要否）。
 
 ---
@@ -52,7 +52,7 @@
 
 ## ステップ3: アプリ土台スキャフォールディング（連続実行）
 1. **土台初期化・境界構成・疎通入口・環境変数ひな形:** AI 実装前提で、選定言語のネイティブ機構により静的型検査・境界・静的品質を機械強制できる土台を作る。スライス追加のたびに合成層本体へ編集が集中しないよう、規約自動発見（ファイルベースルーティング等）を優先し、ない場合もルート・ナビ・API/コマンド登録は薄いレジストリ配列へ分離する。`web-ui` / `backend-api` は **`GET /healthz`（`200 OK`）** を標準実装し、環境変数使用時は `.env.example` を用意する。
-2. **標準スクリプト・単一ランナー登録:** `Makefile` / `justfile` / 採用スタック標準ランナーへ `sync:ai-rules`、`check:harness`、`verify:task`（`python3 scripts/verify_task.py`）、`verify:full`（`python3 scripts/verify_full.py`）、E2E 実行コマンドを登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる。
+2. **標準スクリプト・単一ランナー登録:** `Makefile` / `justfile` / 採用スタック標準ランナーへ `sync:ai-rules`、`check:harness`、`verify:task`（`python3 scripts/verify_task.py`）、`verify:full`（`python3 scripts/verify_full.py`）、E2E 実行コマンドを登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる。テストキャッシュや `.gitignore` により変更が検証対象から漏れないこと、およびローカル未導入の監査ツールは `null` で無効化せず `optionalInLocal: true` / `ciOnly: true` で CI 実行を担保することを確認する。
 3. **現場拡張チェック・負の回帰テスト・結合テスト基盤:**
    - コンパイラ／標準 Linter が見ない層に `scripts/project-checks/*.py`（または採用言語ネイティブ）を追加して `customChecks` へ登録する場合は、**最小の単体テスト（1〜2件）**を併設する。境界分離・認可・テスト衛生を委譲したネイティブ Linter 設定にも、意図的違反フィクスチャを失敗させる**負の回帰テスト（1〜2件）**を併設する。
    - DB・API・認証を持つ場合は内部モックなしの実DB結合テスト共通基盤を用意する。コード系 ORM マイグレーション採用時は言語ネイティブ機構または `scripts/project-checks/*` で破壊的操作を検知する（雛形: `docs/examples/check_code_migrations.py` をコピーして `customChecks` へ登録可）。

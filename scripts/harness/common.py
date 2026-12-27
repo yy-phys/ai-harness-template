@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -13,6 +15,13 @@ NON_SOURCE_EXT_RE = re.compile(
     re.IGNORECASE,
 )
 MAX_FITNESS_FILE_BYTES = 512 * 1024
+
+DEFAULT_UNIT_TEST_REGEX = r"(?:_test\.py$|\.(?:test|spec)\.(?:ts|tsx|js|jsx)$)"
+DEFAULT_E2E_TEST_REGEX = r"(?:_e2e_test\.py$|\.e2e\.(?:ts|tsx|js|jsx)$)"
+HARNESS_META_EXACT = frozenset({"harness.config.json", "AGENTS.md"})
+HARNESS_META_PREFIXES = (".ai-rules/", ".agents/skills/", "scripts/", ".github/")
+SHELL_BUILTINS = frozenset({"test", "[", "printf", "echo", "true", "false", "cd", "exit", ".", ":"})
+SHELL_PREFIX_CMDS = frozenset({"env", "command", "exec", "time"})
 
 IGNORED_DIRS = frozenset(
     {
@@ -48,6 +57,42 @@ def normalize_rel_path(p: str) -> str:
     while text.startswith("./"):
         text = text[2:]
     return text.rstrip("/")
+
+
+def is_harness_meta_path(rel_path: str) -> bool:
+    norm = normalize_rel_path(rel_path)
+    return norm in HARNESS_META_EXACT or any(norm.startswith(p) for p in HARNESS_META_PREFIXES)
+
+
+def is_ci_env() -> bool:
+    return os.environ.get("CI", "").strip().lower() in ("1", "true", "yes")
+
+
+def should_skip_step_for_env(step: object, cmd_text: str) -> str | None:
+    if not isinstance(step, dict) or is_ci_env():
+        return None
+    if step.get("ciOnly") is True:
+        return "ciOnly"
+    if step.get("optionalInLocal") is True:
+        try:
+            tokens = shlex.split(cmd_text)
+        except ValueError:
+            return None
+        idx = 0
+        while idx < len(tokens):
+            tok = tokens[idx]
+            if ("=" in tok and not tok.startswith("=")) or tok in SHELL_PREFIX_CMDS:
+                idx += 1
+                continue
+            break
+        if idx >= len(tokens):
+            return None
+        exe = tokens[idx]
+        if "/" in exe or exe in SHELL_BUILTINS:
+            return None
+        if shutil.which(exe) is None:
+            return f"optionalInLocal: '{exe}' 未導入"
+    return None
 
 
 def is_configured(val: object) -> bool:

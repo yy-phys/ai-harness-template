@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -88,12 +89,116 @@ def strip_sql_comments_and_strings(source: str) -> str:
     return "".join(out)
 
 
+def _check_migration_immutability(
+    root: Path, candidate_dirs: list[str]
+) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    if not (root / ".git").exists() or not candidate_dirs:
+        return [], []
+    head_chk = subprocess.run(
+        ["git", "rev-parse", "--verify", "HEAD"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+    )
+    if head_chk.returncode != 0:
+        return [], []
+
+    changed: dict[str, str] = {}
+    for diff_args in (
+        ["diff", "--diff-filter=MD", "--name-status", "HEAD"],
+        ["diff", "--cached", "--diff-filter=MD", "--name-status", "HEAD"],
+    ):
+        proc = subprocess.run(
+            ["git", "-c", "core.quotepath=false", *diff_args],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            continue
+        for line in proc.stdout.splitlines():
+            parts = line.split("\t", 1)
+            if len(parts) != 2:
+                continue
+            status = parts[0].strip()[:1]
+            rel_path = normalize_rel_path(parts[1].strip())
+            if not SQL_EXT_RE.search(rel_path):
+                continue
+            if not any(rel_path.startswith(f"{d}/") for d in candidate_dirs):
+                continue
+            if status == "D" or rel_path not in changed:
+                changed[rel_path] = status
+
+    violations: list[dict[str, str]] = []
+    allows: list[dict[str, Any]] = []
+    for rel_path in sorted(changed.keys()):
+        status = changed[rel_path]
+        abs_path = root / rel_path
+        if status == "D" or not abs_path.exists():
+            violations.append(
+                {
+                    "msg": f"{rel_path}: 既存の確定済みマイグレーションファイルが削除されています",
+                    "fix": "確定済みマイグレーションは不変として残し、変更は新しい連番ファイルで追加してください",
+                }
+            )
+            continue
+        try:
+            head_lines = abs_path.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")[:5]
+        except (OSError, UnicodeDecodeError):
+            violations.append(
+                {
+                    "msg": f"{rel_path}: 既存の確定済みマイグレーションファイルが改変されています",
+                    "fix": "確定済みマイグレーションは不変として残し、変更は新しい連番ファイルで追加してください",
+                }
+            )
+            continue
+        directive = check_allow_directive(head_lines, list(range(len(head_lines))), r"--|//")
+        if directive["invalidReason"]:
+            violations.append(
+                {
+                    "msg": f"{rel_path}:1: harness-allow の理由が不足しています",
+                    "fix": "先頭5行以内に `-- harness-allow: <5文字以上の具体的な理由>` を明記してください",
+                }
+            )
+        elif directive["allowed"]:
+            allow_line = 1
+            allow_re = re.compile(r"(?:--|//)\s*harness-allow:")
+            for idx, ln in enumerate(head_lines):
+                if allow_re.search(ln):
+                    allow_line = idx + 1
+                    break
+            allows.append(
+                {
+                    "stage": "migration-safety",
+                    "file": rel_path,
+                    "line": allow_line,
+                    "reason": directive["reason"],
+                }
+            )
+        else:
+            violations.append(
+                {
+                    "msg": f"{rel_path}: 既存の確定済みマイグレーションファイルが改変されています",
+                    "fix": "変更は新しい連番ファイルで追加してください（人間承認済みの場合のみ先頭5行以内に `-- harness-allow: <5文字以上の理由>` を明記可）",
+                }
+            )
+    return violations, allows
+
+
 def check_migration_safety(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     ms = config.get("migrationSafety") or {}
     if isinstance(ms, dict) and ms.get("enabled") is False:
         return {"violations": [], "skipped": "migrationSafety 無効のためスキップ"}
     raw_dirs = ms.get("dirs") if isinstance(ms, dict) and isinstance(ms.get("dirs"), list) else DEFAULT_MIGRATION_DIRS
     candidate_dirs = [normalize_rel_path(d) for d in raw_dirs if is_configured(d)]
+    check_immutability = ms.get("checkImmutability") is not False if isinstance(ms, dict) else True
+
+    violations: list[dict[str, str]] = []
+    allows: list[dict[str, Any]] = []
+    if check_immutability:
+        imm_violations, imm_allows = _check_migration_immutability(root, candidate_dirs)
+        violations.extend(imm_violations)
+        allows.extend(imm_allows)
 
     seen: set[Path] = set()
     sql_files: list[Path] = []
@@ -104,10 +209,10 @@ def check_migration_safety(root: Path, config: dict[str, Any]) -> dict[str, Any]
                 seen.add(rf)
                 sql_files.append(rf)
     if not sql_files:
+        if violations or allows:
+            return {"violations": violations, "allows": allows}
         return {"violations": [], "skipped": "マイグレーションSQL未作成のためスキップ"}
 
-    violations: list[dict[str, str]] = []
-    allows: list[dict[str, Any]] = []
     root_res = root.resolve()
 
     for file_abs in sql_files:
@@ -190,7 +295,14 @@ def check_migration_safety(root: Path, config: dict[str, Any]) -> dict[str, Any]
             else:
                 for hit in hits:
                     violations.append({"msg": f"{rel_file}:{start_line + 1}: {hit['msg']}", "fix": hit["fix"]})
-    return {"violations": violations, "allows": allows}
+    dedup_allows: list[dict[str, Any]] = []
+    seen_allow_keys: set[tuple[str, int, str]] = set()
+    for a in allows:
+        key = (str(a.get("file")), int(a.get("line", 0)), str(a.get("reason")))
+        if key not in seen_allow_keys:
+            seen_allow_keys.add(key)
+            dedup_allows.append(a)
+    return {"violations": violations, "allows": dedup_allows}
 
 
 def check_allow_audit(root: Path, config: dict[str, Any]) -> dict[str, Any]:
@@ -251,4 +363,11 @@ def check_allow_audit(root: Path, config: dict[str, Any]) -> dict[str, Any]:
                         "fix": "`// harness-allow: <5文字以上の具体的な理由>`（または言語のコメント形式）を明記してください",
                     }
                 )
-    return {"violations": violations, "allows": allows}
+    dedup_allows: list[dict[str, Any]] = []
+    seen_allow_keys: set[tuple[str, int, str]] = set()
+    for a in allows:
+        key = (str(a.get("file")), int(a.get("line", 0)), str(a.get("reason")))
+        if key not in seen_allow_keys:
+            seen_allow_keys.add(key)
+            dedup_allows.append(a)
+    return {"violations": violations, "allows": dedup_allows}

@@ -104,10 +104,12 @@ SECTIONS: dict[str, dict[str, tuple[str, Callable[[object], bool]]]] = {
     "trace": {
         "enabled": ("boolean", is_bool),
         "acPattern": ("valid regex string", is_valid_regex_str),
+        "extraTestDirs": ("string[]", is_str_list),
     },
     "migrationSafety": {
         "enabled": ("boolean", is_bool),
         "dirs": ("string[]", is_str_list),
+        "checkImmutability": ("boolean", is_bool),
     },
     "fitness": {
         "enabled": ("boolean", is_bool),
