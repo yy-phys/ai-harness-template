@@ -66,5 +66,5 @@
 
 ## ステップ4: 完了報告と初回コミット案内
 - 確定したプロファイル・設計概要・更新/生成/削除ファイル一覧・起動/実行方法・全検証結果（`check_harness`・自己テスト・`verify_full`・テスト用環境変数なしの素起動・素実行確認）を報告する。
-- 人間へ差分確認と初回コミット（`git add -A && git commit -m "chore: bootstrap and scaffold project"`）を促して停止し、GitHub Rulesets（ブランチ保護）および `.github/CODEOWNERS` 有効化（詳細は `docs/TEMPLATE_GUIDE.md` 第6章）を案内する。
+- 人間へ具体的なコミットメッセージ案（例: `chore: bootstrap and scaffold project`）を添えて初回コミットを促して停止し、GitHub Rulesets（ブランチ保護）および `.github/CODEOWNERS` 有効化（詳細は `docs/TEMPLATE_GUIDE.md` 第6章）を案内する。
 - 以降は生成された `AGENTS.md` と `.agents/skills/` に従って開発を進める。

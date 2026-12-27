@@ -28,12 +28,10 @@ BOOTSTRAP.md を読み込み、手順に沿って初回設定とプロジェク�
 
 プロファイル（`web-ui` / `backend-api` / `cli-tool`）と技術スタックを1往復で合意し、設定確定・Gitフック有効化・`AGENTS.md` 生成・土台と外部境界 E2E 基盤の初期化までを一貫して進められます（`AGENTS.md` 非自動読込エージェントでは `@AGENTS.md` を参照する1行の入口ファイルを追加）。
 
-### 3. 差分を確認して初回コミット＆開発開始
-AI の完了報告と `git diff` を確認し、問題なければコミット＆push して機能開発を開始します。
+### 3. 初回コミット＆開発開始
+AI の完了報告と提示されたコミットメッセージ案を確認し、問題なければコミット＆push して機能開発を開始します。
 
 ```bash
-git status
-git diff
 git add -A && git commit -m "chore: bootstrap and scaffold project"
 git push -u origin main
 ```
