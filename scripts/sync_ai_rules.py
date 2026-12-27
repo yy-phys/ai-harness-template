@@ -8,7 +8,7 @@ import sys
 sys.dont_write_bytecode = True
 
 from harness.common import PLACEHOLDER_RE, resolve_root
-from harness.config import VALID_PROFILES, get_profile
+from harness.config import has_profile, validate_profile_value
 
 RULE_FILES = (
     ".ai-rules/00-core-immutable.md",
@@ -58,14 +58,14 @@ def main() -> int:
                 config_data = parsed
                 is_init_required = parsed.get("_initRequired") is True
                 raw_profile = parsed.get("profile")
-                if raw_profile is not None and not is_init_required and raw_profile not in VALID_PROFILES:
-                    allowed = " | ".join(VALID_PROFILES)
-                    errors.append(f"harness.config.json has invalid profile {raw_profile!r}. Use one of: {allowed}.")
+                if raw_profile is not None:
+                    profile_err = validate_profile_value(raw_profile, is_init_required)
+                    if profile_err is not None:
+                        errors.append(profile_err)
         except (OSError, json.JSONDecodeError):
             pass
 
-    effective_profile = get_profile(config_data) if isinstance(config_data, dict) else "web-ui"
-    design_required = is_init_required or effective_profile == "web-ui"
+    design_required = is_init_required or (has_profile(config_data, "web-ui") if isinstance(config_data, dict) else True)
 
     for rel_path in ALWAYS_CHECKED_FILES:
         full_path = root / rel_path
@@ -79,8 +79,8 @@ def main() -> int:
         _check_init_file("DESIGN.md", design_path.read_text(encoding="utf-8"), errors)
     elif design_required:
         errors.append(
-            f"Missing required file: DESIGN.md (required when profile is '{effective_profile}'). "
-            "Create DESIGN.md or change profile in harness.config.json."
+            "Missing required file: DESIGN.md (required when profile includes 'web-ui'). "
+            "Create DESIGN.md or update profile in harness.config.json."
         )
 
     if is_check and (root / "BOOTSTRAP.md").exists():

@@ -20,25 +20,42 @@ if [ -f "BOOTSTRAP.md" ]; then
   exit 1
 fi
 
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "[pre-commit] ERROR: 'python3' command not found in PATH." >&2
+  echo "  Install Python 3.9+ and ensure 'python3' is available in non-interactive shells." >&2
+  exit 1
+fi
+
+tmp_pp=""
+cleanup_tmp() {
+  if [ -n "$tmp_pp" ] && [ -f "$tmp_pp" ]; then
+    rm -f "$tmp_pp"
+  fi
+}
+trap cleanup_tmp EXIT
+
+# 保護パス定義の自己改ざんを防ぐため、HEAD に存在する場合は HEAD 版を優先利用
+if git rev-parse --verify HEAD >/dev/null 2>&1 && git cat-file -e HEAD:scripts/harness/protected_paths.py 2>/dev/null; then
+  tmp_pp="$(mktemp)"
+  git show HEAD:scripts/harness/protected_paths.py > "$tmp_pp"
+  pp_script="$tmp_pp"
+else
+  pp_script="scripts/harness/protected_paths.py"
+fi
+
 # 2. ルール・設定・仕様・Skills・カスタムハーネスの未ステージ変更を拒否（部分ステージによる不整合防止）
-unstaged="$(git status --porcelain -- .ai-rules .agents/skills AGENTS.md DESIGN.md harness.config.json .github/workflows/ci.yml docs/PRODUCT_SPEC.md scripts/project-checks | awk 'substr($0, 2, 1) != " "')"
+unstaged_targets="$(PYTHONDONTWRITEBYTECODE=1 python3 "$pp_script" --list-unstaged-targets)"
+# shellcheck disable=SC2086
+unstaged="$(git status --porcelain -- $unstaged_targets | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$unstaged" ]; then
-  echo "[pre-commit] ERROR: Unstaged changes in .ai-rules/, .agents/skills/, AGENTS.md, DESIGN.md, harness.config.json, .github/workflows/ci.yml, docs/PRODUCT_SPEC.md, or scripts/project-checks/:" >&2
+  echo "[pre-commit] ERROR: Unstaged changes in protected rule/config/spec/skill/workflow path(s):" >&2
   echo "$unstaged" >&2
   exit 1
 fi
 
 # 3. Core Rules（原則不変）の変更ロック検査（HEADが存在する2回目以降のコミットで有効）
 if git rev-parse --verify HEAD >/dev/null 2>&1; then
-  core_hits="$(
-    git diff --cached --no-renames --name-only | while IFS= read -r file; do
-      case "$file" in
-        .ai-rules/00-core-immutable.md|.agents/skills/architecture-evolution/SKILL.md|.agents/skills/harness-evolution/SKILL.md|.agents/skills/independent-evaluate/SKILL.md|.agents/skills/web-ui-quality/SKILL.md|scripts/sync_ai_rules.py|scripts/check_harness.py|scripts/verify_task.py|scripts/verify_full.py|scripts/harness/*|scripts/tests/*|.githooks/pre-commit)
-          printf '%s\n' "$file"
-          ;;
-      esac
-    done
-  )"
+  core_hits="$(git diff --cached --no-renames --name-only | PYTHONDONTWRITEBYTECODE=1 python3 "$pp_script" --match=core)"
 
   if [ -n "$core_hits" ]; then
     if [ "$allow_immutable" = "1" ]; then
@@ -55,15 +72,7 @@ if git rev-parse --verify HEAD >/dev/null 2>&1; then
 fi
 
 # 4. Project Configuration・現場拡張ハーネス（合意・強化）の変更検知・可視化（ブロックはしない）
-config_hits="$(
-  git diff --cached --no-renames --name-only | while IFS= read -r file; do
-    case "$file" in
-      .ai-rules/10-project-config.md|harness.config.json|.github/workflows/ci.yml|scripts/project-checks/*)
-        printf '%s\n' "$file"
-        ;;
-    esac
-  done
-)"
+config_hits="$(git diff --cached --no-renames --name-only | PYTHONDONTWRITEBYTECODE=1 python3 "$pp_script" --match=config)"
 
 if [ -n "$config_hits" ]; then
   echo "[pre-commit] NOTICE: Project Configuration file(s) modified:" >&2
@@ -75,10 +84,5 @@ fi
 other_unstaged="$(git status --porcelain | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$other_unstaged" ]; then
   echo "[pre-commit] WARNING: Unstaged working-tree changes detected; check_harness validates the working tree, not only staged content." >&2
-fi
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "[pre-commit] ERROR: 'python3' command not found in PATH." >&2
-  echo "  Install Python 3.9+ and ensure 'python3' is available in non-interactive shells." >&2
-  exit 1
 fi
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_harness.py

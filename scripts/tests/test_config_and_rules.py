@@ -23,12 +23,10 @@ from helpers import (
     write_json,
 )
 
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
-def _extract_pipe_case(file_path: Path, first_entry_re: str) -> list[str]:
-    text = file_path.read_text(encoding="utf-8")
-    match = re.search(rf"^\s*({first_entry_re}(?:\|[^\s)]+)+)\)\s*$", text, flags=re.MULTILINE)
-    assert match is not None, f"Could not find case list starting with {first_entry_re} in {file_path}"
-    return sorted(match.group(1).split("|"))
+from harness.protected_paths import CORE_PROTECTED_PATHS
 
 
 def _extract_backticks_on_line(file_path: Path, marker_re: str, exclude: set[str] | None = None) -> list[str]:
@@ -137,6 +135,16 @@ class TestConfigAndRules(unittest.TestCase):
                 ok_non_ui = run_py(SYNC_AI_RULES, root, ["--check"])
                 self.assertEqual(ok_non_ui.returncode, 0, ok_non_ui.stderr)
 
+            # multi-profile array: web-ui included requires DESIGN.md; non-UI only allows omitting
+            write_json(root / "harness.config.json", base_config({"profile": ["web-ui", "backend-api"]}))
+            missing_multi_ui = run_py(SYNC_AI_RULES, root, ["--check"])
+            self.assertEqual(missing_multi_ui.returncode, 1)
+            self.assertIn("Missing required file: DESIGN.md", missing_multi_ui.stderr)
+
+            write_json(root / "harness.config.json", base_config({"profile": ["backend-api", "cli-tool"]}))
+            ok_multi_non_ui = run_py(SYNC_AI_RULES, root, ["--check"])
+            self.assertEqual(ok_multi_non_ui.returncode, 0, ok_multi_non_ui.stderr)
+
             # But if DESIGN.md still exists with init marker in non-UI profile, reject it
             (root / "DESIGN.md").write_text("<!-- INIT_REQUIRED -->\n# {{TONE}}\n", encoding="utf-8")
             stale_design = run_py(SYNC_AI_RULES, root, ["--check"])
@@ -163,6 +171,7 @@ class TestConfigAndRules(unittest.TestCase):
                 "DESIGN.md": "# Design\n- minimal\n",
                 "harness.config.json": json.dumps(base_config()),
                 ".github/workflows/ci.yml": "name: CI\n",
+                ".github/workflows/harness-guard.yml": "name: Harness Guard\n",
                 "README.md": "# App\n",
             }
         )
@@ -216,6 +225,26 @@ class TestConfigAndRules(unittest.TestCase):
             self.assertIn("scripts/harness/common.py", mod_res.stderr)
             self.assertEqual(run_git(root, ["reset", "--hard", "HEAD"]).returncode, 0)
 
+            # .github/workflows/harness-guard.yml edit blocked
+            (root / ".github/workflows/harness-guard.yml").write_text("name: Weakened\n", encoding="utf-8")
+            self.assertEqual(run_git(root, ["add", ".github/workflows/harness-guard.yml"]).returncode, 0)
+            guard_res = run_git(root, ["commit", "-m", "chore: tamper guard workflow"])
+            self.assertEqual(guard_res.returncode, 1)
+            self.assertIn(".github/workflows/harness-guard.yml", guard_res.stderr)
+            self.assertEqual(run_git(root, ["reset", "--hard", "HEAD"]).returncode, 0)
+
+            # Tampering protected_paths.py itself cannot bypass HEAD definition
+            (root / "scripts/harness/protected_paths.py").write_text(
+                "import sys\n"
+                "if '--list-unstaged-targets' in sys.argv: pass\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(run_git(root, ["add", "scripts/harness/protected_paths.py"]).returncode, 0)
+            self_tamper = run_git(root, ["commit", "-m", "chore: weaken protected list"])
+            self.assertEqual(self_tamper.returncode, 1)
+            self.assertIn("scripts/harness/protected_paths.py", self_tamper.stderr)
+            self.assertEqual(run_git(root, ["reset", "--hard", "HEAD"]).returncode, 0)
+
             # ALLOW_IMMUTABLE_EDIT=1 still runs check_harness (unsynced AGENTS.md rejected)
             (root / ".ai-rules/00-core-immutable.md").write_text("# Core\n- intentional\n", encoding="utf-8")
             self.assertEqual(run_git(root, ["add", ".ai-rules/00-core-immutable.md"]).returncode, 0)
@@ -238,19 +267,32 @@ class TestConfigAndRules(unittest.TestCase):
         sh_res = subprocess.run(["sh", "-n", str(hook)], capture_output=True, text=True)
         self.assertEqual(sh_res.returncode, 0, sh_res.stderr)
 
-        ci = REPO_ROOT / ".github" / "workflows" / "ci.yml"
-        pre_core = _extract_pipe_case(hook, r"\.ai-rules/00-core-immutable\.md")
-        ci_core = _extract_pipe_case(ci, r"\.ai-rules/00-core-immutable\.md")
-        pre_cfg = _extract_pipe_case(hook, r"\.ai-rules/10-project-config\.md")
-        ci_cfg = _extract_pipe_case(ci, r"\.ai-rules/10-project-config\.md")
+        expected_core = sorted(CORE_PROTECTED_PATHS)
+        hook_text = hook.read_text(encoding="utf-8")
+        self.assertIn("scripts/harness/protected_paths.py", hook_text)
+        self.assertIn("--match=core", hook_text)
+        self.assertIn("--match=config", hook_text)
+
+        guard_wf = REPO_ROOT / ".github" / "workflows" / "harness-guard.yml"
+        self.assertTrue(guard_wf.exists(), "Missing .github/workflows/harness-guard.yml")
+        guard_text = guard_wf.read_text(encoding="utf-8")
+        self.assertIn("scripts/harness/protected_paths.py", guard_text)
+        self.assertNotIn("INIT_REQUIRED", guard_text)
+        self.assertIsNone(re.search(r"\{\{[A-Z0-9_]+\}\}", guard_text))
+
         doc_core = _extract_backticks_on_line(
             REPO_ROOT / ".ai-rules" / "00-core-immutable.md",
             r"対象:.*\.ai-rules/00-core-immutable\.md",
             {"AGENTS.md"},
         )
-        self.assertEqual(ci_core, pre_core)
-        self.assertEqual(ci_cfg, pre_cfg)
-        self.assertEqual(doc_core, pre_core)
+        self.assertEqual(doc_core, expected_core)
+
+        gitattrs = (REPO_ROOT / ".gitattributes").read_text(encoding="utf-8")
+        self.assertNotIn(".mjs", gitattrs)
+        self.assertIn("*.py text eol=lf", gitattrs)
+
+        review_surface_src = (SCRIPTS_DIR / "harness" / "review_surface.py").read_text(encoding="utf-8")
+        self.assertNotIn(".mwgrc", review_surface_src)
 
         # All Python harness & test files must stay under 400 lines
         py_files = [
@@ -280,12 +322,12 @@ class TestConfigAndRules(unittest.TestCase):
                 self.assertRegex(text, r"^---\r?\n[\s\S]*?\bname:\s*\S+[\s\S]*?\bdescription:\s*\S+[\s\S]*?\r?\n---")
 
             boot_core = _extract_backticks_on_line(REPO_ROOT / "BOOTSTRAP.md", r"編集禁止（Core Rules）:")
-            self.assertEqual(boot_core, pre_core)
+            self.assertEqual(boot_core, expected_core)
             self.assertTrue((REPO_ROOT / "LICENSE").exists())
             self.assertTrue((REPO_ROOT / "DESIGN.md").exists())
 
             codeowners = (REPO_ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
-            for protected in [*pre_core, ".github/workflows/ci.yml", ".github/CODEOWNERS"]:
+            for protected in [*expected_core, ".github/workflows/ci.yml", ".github/CODEOWNERS"]:
                 normalized = protected[:-1] if protected.endswith("/*") else protected
                 self.assertIsNotNone(
                     re.search(rf"^#?\s*/{re.escape(normalized)}\s+\S+", codeowners, flags=re.MULTILINE),

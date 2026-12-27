@@ -18,7 +18,7 @@ from .common import (
 SQL_OR_MIGRATION_RE = re.compile(r"(?:^|/)migrations?/|\.sql$", re.IGNORECASE)
 AUTH_PATH_RE = re.compile(r"(?:^|[/._-])(?:auth|authentication|authorization)(?:[/._-]|$)", re.IGNORECASE)
 NON_CODE_RE = re.compile(r"\.(?:md|txt|json|ya?ml|toml|lock)$", re.IGNORECASE)
-ALLOW_ADD_RE = re.compile(r"^\+(?!\+\+).*(?://|--|#)\s*harness-allow:")
+ALLOW_ADD_RE = re.compile(r"^\+(?!\+\+).*(?://|--|#|/\*)\s*harness-allow:")
 
 
 def run_git_lines(root: Path, git_args: list[str]) -> list[str] | None:
@@ -158,7 +158,7 @@ def classify_changes(root: Path, changed_files: list[str], config: dict[str, Any
         "DESIGN.md",
         product_spec,
         ".github/workflows/ci.yml",
-        ".mwgrc",
+        ".github/workflows/harness-guard.yml",
     }
 
     full_reasons: list[str] = []
@@ -223,7 +223,7 @@ def print_review_surface(
     raw_apis = b.get("publicApiFiles") if isinstance(b.get("publicApiFiles"), list) else []
     api_exact = {f.strip("/") for f in raw_apis if is_configured(f)}
     configured_triggers = get_configured_trigger_paths(config)
-    config_exact = {"harness.config.json", "AGENTS.md", ".mwgrc"}
+    config_exact = {"harness.config.json", "AGENTS.md"}
 
     specs: list[str] = []
     contracts: list[str] = []

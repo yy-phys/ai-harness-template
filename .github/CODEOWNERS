@@ -18,6 +18,7 @@
 # /scripts/harness/ @your-github-handle
 # /scripts/tests/ @your-github-handle
 # /.githooks/pre-commit @your-github-handle
+# /.github/workflows/harness-guard.yml @your-github-handle
 
 # CI ワークフロー・CODEOWNERS 自身・Project Configuration（改変時の人間レビュー推奨）
 # /.github/workflows/ci.yml @your-github-handle

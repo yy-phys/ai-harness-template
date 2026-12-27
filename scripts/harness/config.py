@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -61,6 +62,18 @@ def is_slice_path_patterns(v: object) -> bool:
     return is_str_list(v) and all((not is_configured(p)) or ("{slice}" in p) for p in v)  # type: ignore[union-attr]
 
 
+def is_valid_regex_str(v: object) -> bool:
+    if not isinstance(v, str):
+        return False
+    if not v or PLACEHOLDER_RE.search(v) is not None:
+        return True
+    try:
+        re.compile(v)
+    except re.error:
+        return False
+    return True
+
+
 def is_list(v: object) -> bool:
     return isinstance(v, list)
 
@@ -82,15 +95,15 @@ SECTIONS: dict[str, dict[str, tuple[str, Callable[[object], bool]]]] = {
         "maxSpecLines": ("number", is_positive_number),
         "unitTestDir": ("string|null", is_str_or_none),
         "e2eTestDir": ("string|null", is_str_or_none),
-        "unitTestRegex": ("string", is_str),
-        "e2eTestRegex": ("string", is_str),
+        "unitTestRegex": ("valid regex string", is_valid_regex_str),
+        "e2eTestRegex": ("valid regex string", is_valid_regex_str),
         "requireUnitTest": ("boolean", is_bool),
         "requireE2eTest": ("boolean", is_bool),
         "e2eExemptSlices": ("string[]", is_str_list),
     },
     "trace": {
         "enabled": ("boolean", is_bool),
-        "acPattern": ("string", is_str),
+        "acPattern": ("valid regex string", is_valid_regex_str),
     },
     "migrationSafety": {
         "enabled": ("boolean", is_bool),
@@ -130,11 +143,49 @@ SECTIONS: dict[str, dict[str, tuple[str, Callable[[object], bool]]]] = {
 BOOL_SHORTHAND_SECTIONS = frozenset({"trace", "fitness", "telemetry"})
 
 
-def get_profile(config: dict[str, Any]) -> str:
+def validate_profile_value(profile_val: object, is_init_required: bool = False) -> str | None:
+    allowed = " | ".join(VALID_PROFILES)
+    if isinstance(profile_val, str):
+        if is_init_required and PLACEHOLDER_RE.fullmatch(profile_val.strip()) is not None:
+            return None
+        if profile_val in VALID_PROFILES:
+            return None
+        return f"harness.config.json の 'profile' は {allowed} のいずれか、またはそれらの非空配列である必要があります (現在値: {profile_val!r})"
+    if isinstance(profile_val, list):
+        if not profile_val:
+            return f"harness.config.json の 'profile' 配列は空にできません ({allowed} のいずれかを指定してください)"
+        seen: set[str] = set()
+        for item in profile_val:
+            if not isinstance(item, str) or item not in VALID_PROFILES:
+                return f"harness.config.json の 'profile' 配列要素は {allowed} のいずれかである必要があります (不正値: {item!r})"
+            if item in seen:
+                return f"harness.config.json の 'profile' 配列に重複があります: {item!r}"
+            seen.add(item)
+        return None
+    return f"harness.config.json の 'profile' は {allowed} のいずれか、またはそれらの非空配列である必要があります (現在値: {profile_val!r})"
+
+
+def get_profiles(config: dict[str, Any]) -> tuple[str, ...]:
     raw = config.get("profile")
     if isinstance(raw, str) and raw in VALID_PROFILES:
-        return raw
-    return "web-ui"
+        return (raw,)
+    if isinstance(raw, list) and raw:
+        out: list[str] = []
+        for item in raw:
+            if not isinstance(item, str) or item not in VALID_PROFILES:
+                return ("web-ui",)
+            if item not in out:
+                out.append(item)
+        return tuple(out)
+    return ("web-ui",)
+
+
+def has_profile(config: dict[str, Any], name: str) -> bool:
+    return name in get_profiles(config)
+
+
+def get_profile(config: dict[str, Any]) -> str:
+    return get_profiles(config)[0]
 
 
 def validate_config(config: object) -> list[dict[str, str]]:
@@ -166,18 +217,13 @@ def validate_config(config: object) -> list[dict[str, str]]:
         )
 
     if "profile" in config and config["profile"] is not None:
-        profile_val = config["profile"]
-        is_init_placeholder = (
-            config.get("_initRequired") is True
-            and isinstance(profile_val, str)
-            and PLACEHOLDER_RE.fullmatch(profile_val.strip()) is not None
-        )
-        if not is_init_placeholder and profile_val not in VALID_PROFILES:
+        profile_err = validate_profile_value(config["profile"], config.get("_initRequired") is True)
+        if profile_err is not None:
             allowed = " | ".join(VALID_PROFILES)
             violations.append(
                 {
-                    "msg": f"harness.config.json の 'profile' は {allowed} のいずれかである必要があります (現在値: {profile_val!r})",
-                    "fix": f"harness.config.json の 'profile' を {allowed} のいずれかに設定してください",
+                    "msg": profile_err,
+                    "fix": f"harness.config.json の 'profile' を {allowed} のいずれか（複合構成時は配列）に設定してください",
                 }
             )
 

@@ -12,7 +12,7 @@ from typing import Any
 
 sys.dont_write_bytecode = True
 
-from harness.common import PLACEHOLDER_RE, append_metric, get_configured_slice_dirs, resolve_root
+from harness.common import PLACEHOLDER_RE, append_metric, get_configured_slice_dirs, list_slices, resolve_root
 from harness.review_surface import classify_changes, collect_changed_files, print_review_surface
 
 SLICE_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
@@ -24,6 +24,13 @@ def _fail(msg: str, fix: str | None = None) -> int:
     if fix:
         print(f"  [FIX] {fix}", file=sys.stderr)
     return 1
+
+
+def _is_slice_e2e_exempt(sl: str, e2e_exempt: set[str], name_to_rels: dict[str, list[str]]) -> bool:
+    if sl in e2e_exempt:
+        return True
+    rels = name_to_rels.get(sl)
+    return bool(rels) and all(r in e2e_exempt for r in rels)
 
 
 def _execute(root: Path, name: str, cmd: str, dry_run: bool, step_results: list[dict[str, Any]]) -> dict[str, Any]:
@@ -146,6 +153,9 @@ def main() -> int:
     if not isinstance(steps, list) or not steps:
         return _fail("harness.config.json の verify.task が未設定です", "verify.task に検証ステップ配列を設定してください")
     e2e_exempt = set((config.get("sdd") or {}).get("e2eExemptSlices") or [])
+    name_to_rels: dict[str, list[str]] = {}
+    for sl_info in list_slices(root, config):
+        name_to_rels.setdefault(sl_info["name"], []).append(sl_info["relDir"])
     run_mode = "changed" if changed_mode else ("slice" if explicit_slice is not None else "default")
     started_all = time.monotonic()
     step_results: list[dict[str, Any]] = []
@@ -177,7 +187,7 @@ def main() -> int:
                 )
             for sl in target_slices:
                 label = f"{name}:{sl}" if len(target_slices) > 1 else name
-                if skip_exempt and sl in e2e_exempt:
+                if skip_exempt and _is_slice_e2e_exempt(sl, e2e_exempt, name_to_rels):
                     print(f"[SKIP] {label} (sdd.e2eExemptSlices)")
                     continue
                 outcome = _execute(root, label, cmd_text.replace("{slice}", sl), dry_run, step_results)
@@ -200,7 +210,7 @@ def main() -> int:
                     )
                     return _fail(outcome["msg"], outcome.get("fix"))
         else:
-            if skip_exempt and target_slices and all(sl in e2e_exempt for sl in target_slices):
+            if skip_exempt and target_slices and all(_is_slice_e2e_exempt(sl, e2e_exempt, name_to_rels) for sl in target_slices):
                 print(f"[SKIP] {name} (sdd.e2eExemptSlices)")
                 continue
             outcome = _execute(root, name, cmd_text, dry_run, step_results)

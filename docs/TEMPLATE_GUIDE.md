@@ -6,7 +6,7 @@
 
 ## 1. 設計思想と適用範囲（Sweet Spot）
 
-- **マルチプロファイル適応（`web-ui` / `backend-api` / `cli-tool`）:** `harness.config.json` の `profile` で対象形態を宣言します。画面・ブラウザ固有の品質基準は `web-ui-quality` Core Skill（段階的開示）へ分離しているため、非 UI 案件のコンテキストを汚さず、後日 UI を追加するときも `profile` 切替だけで全 UI 基準が即座に復活します（`DESIGN.md` のみ `web-ui` 時必須・非 UI 時削除可）。
+- **マルチプロファイル適応（`web-ui` / `backend-api` / `cli-tool`・配列指定可）:** `harness.config.json` の `profile` で対象形態を宣言します（複合構成時は `["web-ui", "backend-api"]` のように非空配列も指定可）。画面・ブラウザ固有の品質基準は `web-ui-quality` Core Skill（段階的開示）へ分離しているため、非 UI 案件のコンテキストを汚さず、後日 UI を追加するときも `profile` 切替だけで全 UI 基準が即座に復活します（`DESIGN.md` のみ `web-ui` を含む時必須・非 UI 時削除可）。
 - **Goal + Check と薄い憲法（`AGENTS.md`）:** 細かな手順レシピを排し、不変条件・安全境界・検証上限（Over-Testing 抑止）・完了基準のみを `AGENTS.md` に凝縮します。
 - **ラチェット原則（最小の人間介在で育つ自律運用）:** 日常のスライス開発、非破壊リファクタリング、および**制約強化方向**のハーネス育成（Linter・`scripts/project-checks/*`・Project/Temporary Skill の追加改善）は事前停止なしで自律完遂します。人間の事前承認ゲートは Core Rules 変更・既存ガードの削除/緩和・テスト弱体化・不可逆操作に絞ります。
 - **Outside Validation（独立評価）と生データ起点:** 実装者の自己採点に頼らず、テスト/E2E/ハーネス結果・生スクリーンショット・実HTTP/CLI出力・`.harness/metrics.jsonl` という一次情報を根拠にします。大変更時は `.agents/skills/independent-evaluate/SKILL.md` で実装文脈を切り離して評価します。
@@ -45,10 +45,11 @@
 | `scripts/check_harness.py` | 7ステージ抽象ハーネス CLI 入口 | **Core Rules**（ロック） | 原則不変 |
 | `scripts/verify_task.py` | `verify.task` 単一プロセス直列ランナー（`--changed` / `<slice>` / `--review-surface`） | **Core Rules**（ロック） | 原則不変 |
 | `scripts/verify_full.py` | `verify.full` 単一プロセス直列ランナー | **Core Rules**（ロック） | 原則不変 |
-| `scripts/harness/*` | 共通モジュール（`common`, `config`, `stages_core`, `stages_audit`, `stage_fitness`, `review_surface`） | **Core Rules**（ロック） | 原則不変 |
-| `scripts/tests/*` | ゼロ依存 `unittest` 自己テスト（4ファイル・各 < 400行） | **Core Rules**（ロック） | 原則不変 |
-| `.githooks/pre-commit` | Core Rules ロック・未ステージ設定検査・`check_harness.py` 実行 | **Core Rules**（ロック） | 原則不変 |
-| `.github/workflows/ci.yml` | Gitleaks・`unittest`・`check_harness`・`fitness` Summary・PR 保護＆Review Surface・`verify:full` | **Project Config**（合意） | 構成変更時に更新 |
+| `scripts/harness/*` | 共通モジュール（`common`, `config`, `protected_paths`, `stages_core`, `stages_audit`, `stage_fitness`, `review_surface`） | **Core Rules**（ロック） | 原則不変 |
+| `scripts/tests/*` | ゼロ依存 `unittest` 自己テスト（各 < 400行） | **Core Rules**（ロック） | 原則不変 |
+| `.githooks/pre-commit` | Core Rules ロック・未ステージ設定検査・`check_harness.py` 実行（`protected_paths.py` SSOT 参照） | **Core Rules**（ロック） | 原則不変 |
+| `.github/workflows/harness-guard.yml` | ハーネス自己テスト・Core ステージ検証・`fitness` Summary・PR 保護＆Review Surface | **Core Rules**（ロック） | 原則不変 |
+| `.github/workflows/ci.yml` | Gitleaks・プロジェクト足場検知・`verify:full` | **Project Config**（合意） | 構成変更時に更新 |
 | `.github/CODEOWNERS` | Core Rules・CI・Project Config の人間レビュー必須化ひな形 | 任意設定 | 利用時に置換・コメント解除 |
 
 ---
@@ -57,7 +58,7 @@
 
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`profile` 妥当性、`web-ui` 時 `DESIGN.md` 必須、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
 2. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在・外部境界 E2E テスト存在（`sliceDir` / `sliceDirs`、分離テストDir、`e2eExemptSlices`、`requireE2eTest: false` 対応）
-3. **`trace`（`trace.enabled: true` 時）:** 各スライス `SPEC.md` の `AC-01`... とテストファイルの純粋 1対1 双方向突合
+3. **`trace`（`trace.enabled: true` 時）:** 各スライス `SPEC.md` の `AC-01`... とテストファイルの双方向網羅突合（未検証 AC・孤児 AC 参照を検出。1テスト複数 AC・複数テスト同一 AC も可）
 4. **`migration-safety`:** SQL マイグレーションの破壊的 DDL および `DEFAULT` なし `NOT NULL` カラム追加を Fail-Closed ブロック（`-- harness-allow: <5文字以上の理由>` のみ許可）
 5. **`allow`:** 全ソース（スライス・共有領域・`appDir`・テストDir・`fitness.extraDirs`・`boundary.slicePathPatterns`、`.sql` と非ソース除外）のコメント形式 `harness-allow` を走査し、理由5文字未満ブロック・有効例外一覧・`allowCount` 反映
 6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** スライス数・スライス内ファイル数・単一ファイル行数（`appDir`・`extraDirs`・`slicePathPatterns` 含む、共有比率には非混入）・共有領域比率・`.harness/metrics.jsonl`（遅延・昇格率・直接 `verify:full` 実行比率〔既定 `maxDirectFullRate: 0.8`〕・ツール別窓＋3段階回復減衰〔既定 `failureRecoveryPasses: 2`、回復中 `[INFO]` 表示〕付き同一失敗反復）・Git ホットスポット（`sliceDirs`＋`slicePathPatterns`）・`20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）
@@ -193,5 +194,5 @@ python3 scripts/verify_full.py
    ```bash
    git add -A && ALLOW_IMMUTABLE_EDIT=1 git commit -m "<commit message>"
    ```
-3. **GitHub ブランチ保護（推奨）:** `main` の Rulesets で Required status checks に `Secret Scan (Gitleaks)`・`Harness Check (Fail-Fast)`・`Full Verification (verify:full)` を登録し、`.github/CODEOWNERS` と併用してください。
+3. **GitHub ブランチ保護（推奨）:** `main` の Rulesets で Required status checks に `Secret Scan (Gitleaks)`・`Harness Guard & Core Protection`・`Full Verification (verify:full)` を登録し、必要に応じて `.github/CODEOWNERS` と併用してください。
 4. **Gitleaks 誤検知時:** ダミー値行へ `gitleaks:allow` を付与するか `.gitleaksignore` でフィンガープリントのみ除外してください。

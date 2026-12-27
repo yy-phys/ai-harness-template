@@ -3,7 +3,7 @@
 ## 1. 優先順位・保護区分・ラチェット原則
 - 優先順位は **`00` ＞ `10` ＞ `20`**。矛盾時は上位を優先する。
 - **Core Rules（原則不変・編集禁止）:**
-  - 対象: `.ai-rules/00-core-immutable.md`・`.agents/skills/architecture-evolution/SKILL.md`・`.agents/skills/harness-evolution/SKILL.md`・`.agents/skills/independent-evaluate/SKILL.md`・`.agents/skills/web-ui-quality/SKILL.md`・`scripts/sync_ai_rules.py`・`scripts/check_harness.py`・`scripts/verify_task.py`・`scripts/verify_full.py`・`scripts/harness/*`・`scripts/tests/*`・`.githooks/pre-commit`・`AGENTS.md`（自動生成物）。
+  - 対象: `.ai-rules/00-core-immutable.md`・`.agents/skills/architecture-evolution/SKILL.md`・`.agents/skills/harness-evolution/SKILL.md`・`.agents/skills/independent-evaluate/SKILL.md`・`.agents/skills/web-ui-quality/SKILL.md`・`scripts/sync_ai_rules.py`・`scripts/check_harness.py`・`scripts/verify_task.py`・`scripts/verify_full.py`・`scripts/harness/*`・`scripts/tests/*`・`.githooks/pre-commit`・`.github/workflows/harness-guard.yml`・`AGENTS.md`（自動生成物）。
   - これらの直接編集、および `ALLOW_IMMUTABLE_EDIT=1` / `--no-verify` 等の保護迂回を禁止する。
 - **自律完遂する領域（事前停止不要）:** 日常のスライス開発（`SPEC.md` 作成〜実装〜テスト〜E2E）、公開契約を壊さないリファクタリング・スライス分割、および**制約強化方向**の改善（`scripts/project-checks/*` や Linter 厳格化・Project/Temporary Skill の追加改善、`20-project-mutable.md` の整理・昇格）。
 - **ハード停止条件（人間承認が必要）:** Core Rules 変更、既存ガード/チェック/Linter の**削除・緩和**、仕様変更なき既存テスト弱体化、`docs/PRODUCT_SPEC.md` の横断不変条件・権限・課金モデルの変更、Public API や共有契約の破壊的変更、不可逆操作（`.env`/鍵読取、破壊的Git操作、無断 `git push`、本番/クラウドCLI、課金/メール等の外部副作用）。停止時は**理由・影響範囲・案と代替案・戻し方**を簡潔に提示する。

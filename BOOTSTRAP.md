@@ -5,7 +5,7 @@
 
 > **このフェーズでの編集権限と冪等性原則**
 > - **編集許可:** Project Configuration（`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`・`scripts/project-checks/*`）、`docs/PRODUCT_SPEC.md`、`DESIGN.md`（非 UI プロファイル時は削除可）、`README.md`、必要時のAIエージェント別入口ファイル（例: `CLAUDE.md`）、スキャフォールディング成果物、および削除対象の `BOOTSTRAP.md`（`AGENTS.md` はスクリプト経由で生成）
-> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`.agents/skills/architecture-evolution/SKILL.md`、`.agents/skills/harness-evolution/SKILL.md`、`.agents/skills/independent-evaluate/SKILL.md`、`.agents/skills/web-ui-quality/SKILL.md`、`scripts/sync_ai_rules.py`、`scripts/check_harness.py`、`scripts/verify_task.py`、`scripts/verify_full.py`、`scripts/harness/*`、`scripts/tests/*`、`.githooks/pre-commit`
+> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`.agents/skills/architecture-evolution/SKILL.md`、`.agents/skills/harness-evolution/SKILL.md`、`.agents/skills/independent-evaluate/SKILL.md`、`.agents/skills/web-ui-quality/SKILL.md`、`scripts/sync_ai_rules.py`、`scripts/check_harness.py`、`scripts/verify_task.py`、`scripts/verify_full.py`、`scripts/harness/*`、`scripts/tests/*`、`.githooks/pre-commit`、`.github/workflows/harness-guard.yml`
 > - **冪等性:** 途中中断からの再実行や部分適用に備え、**既に確定済みの設定・既存のユーザー実装は上書き破壊しないこと**。未初期化マーカー（`INIT_REQUIRED` / `_initRequired`）や未置換プレースホルダ（`{{...}}`）が残る箇所のみ補完・更新する。
 
 ---
@@ -17,7 +17,7 @@
 
 確定内容に基づき、以下を簡潔に提示して合意を得る：
 - **プロファイル（`profile`）と技術スタック・ディレクトリ構成:**
-  - `web-ui` / `backend-api` / `cli-tool` のいずれかを確定し、要件起点で最適な構成（必要時のみ代替1案）を提示して合意を得る。
+  - `web-ui` / `backend-api` / `cli-tool` のいずれか（複合構成時は配列指定可。例: `["web-ui", "backend-api"]`）を確定し、要件起点で最適な構成（必要時のみ代替1案）を提示して合意を得る。
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
   - ディレクトリ・境界・設計方針・言語ネイティブ強制機構（スライス配置先〔単一 `boundary.sliceDir`、複数 `boundary.sliceDirs`、または MVC/SSR 等の非 colocated ファイル向け `boundary.slicePathPatterns`〕、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ。境界分離や静的品質は**採用言語のネイティブ機構・Linter**を第一選択とする）。
   - 認可・テナント境界ガード（単一ユーザー／認証なしでは `該当なし`。RBAC・認証必須・マルチテナントでは入口ラッパー＋負の回帰テスト付き検査を初期構築対象に含める）。
@@ -26,7 +26,7 @@
     - `web-ui`: **Python Playwright（`pytest` + `pytest-playwright` + `axe-playwright-python`）** を標準推奨（Node.js 不要。他ツールも差替可）＋スクショ補助 `scripts/capture_screenshots.py`。
     - `backend-api`: 実起動サーバ＋実DBの HTTP/RPC 結合 E2E＋`/healthz`。
     - `cli-tool`: 実プロセス実行 E2E（終了コード・stdout/stderr・パイプ・異常引数）。ライブラリ等で E2E 不要なら `sdd.requireE2eTest: false`。
-  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む〕、および `verify.fullTriggerPaths`〔依存マニフェスト・lockfile・主要設定・コード系マイグレーションを登録。前方一致パス・glob非対応〕）。
+  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む〕、および `verify.fullTriggerPaths`〔依存マニフェスト・lockfile・主要設定・コード系マイグレーション・名前に `auth` を含まない認証/認可ファイルを登録。前方一致パス・glob非対応〕。必要時は `verify.full` に依存脆弱性監査等の `security` ステップを追加）。
   - CI設定・エージェント入口（Python バージョン、対象言語ツールチェーン、マニフェスト、インストール・E2E導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` 非自動読込エージェント時の入口ファイル〔例: `CLAUDE.md`〕要否）。
 
 ---

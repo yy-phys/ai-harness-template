@@ -114,6 +114,9 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                 fh.write("- [ ] AC-02: edit\n")
             with (root / "src/features/tasks/api.go").open("a", encoding="utf-8") as fh:
                 fh.write("// harness-allow: 移行期間中の公開口互換\n")
+            with (root / "src/features/tasks/style.css").open("w", encoding="utf-8") as fh:
+                fh.write("/* harness-allow: レガシーテーマの上書き */\n")
+            self.assertEqual(run_git(root, ["add", "src/features/tasks/style.css"]).returncode, 0)
             with (root / "src/features/tasks/tasks_test.go").open("a", encoding="utf-8") as fh:
                 fh.write("// synced\n")
             (root / "src/features/receipt/receipt_test.go").write_text("// weakened!\n", encoding="utf-8")
@@ -135,7 +138,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             self.assertIn("認可・設定・ガード (1): manifest.toml", surf.stdout)
             self.assertIn("仕様未変更の既存テスト変更 (1): [要確認] src/features/receipt/receipt_test.go", surf.stdout)
             self.assertIn("::warning file=src/features/receipt/receipt_test.go::", surf.stdout)
-            self.assertIn("New `harness-allow` lines: 1)", summary_file.read_text(encoding="utf-8"))
+            self.assertIn("New `harness-allow` lines: 2)", summary_file.read_text(encoding="utf-8"))
 
             # 6. Deleting tracked test without SPEC change triggers Oracle Drift
             (root / "src/features/receipt/receipt_test.go").unlink()
@@ -200,7 +203,13 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                                         "name": "unit",
                                         "cmd": py_cmd("print('RUN:unit:{slice}')"),
                                         "cmdWhenNoSlice": py_cmd("print('RUN:unit:all')"),
-                                    }
+                                    },
+                                    {
+                                        "name": "e2e-slice",
+                                        "cmd": py_cmd("print('RUN:e2e:{slice}')"),
+                                        "cmdWhenNoSlice": None,
+                                        "skipIfE2eExempt": True,
+                                    },
                                 ],
                                 "full": [{"name": "full", "cmd": py_cmd("print('RUN:full')")}],
                             },
@@ -238,6 +247,13 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             self.assertEqual(run_py(VERIFY_TASK, root, ["--dry-run"]).returncode, 0)
             self.assertEqual(run_py(VERIFY_TASK, root, ["--review-surface"]).returncode, 0)
             self.assertEqual(read_metrics(root), before_metrics)
+
+            # relDir entry in e2eExemptSlices skips e2e-slice when invoking verify_task by slice name
+            exempt_audit = run_py(VERIFY_TASK, root, ["audit"])
+            self.assertEqual(exempt_audit.returncode, 0, exempt_audit.stderr)
+            self.assertIn("RUN:unit:audit", exempt_audit.stdout)
+            self.assertIn("[SKIP] e2e-slice (sdd.e2eExemptSlices)", exempt_audit.stdout)
+            self.assertNotIn("RUN:e2e:audit", exempt_audit.stdout)
 
             # Non-colocated template/JS + skill edit classify properly without escalating
             with (root / "static/js/tasks.js").open("a", encoding="utf-8") as fh:

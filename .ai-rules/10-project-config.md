@@ -4,7 +4,7 @@
 > 本ファイルはプロジェクト固有の確定設定を定義する。ラチェット原則に従い、制約強化方向の追加・調整は自律反映（Review Surface で可視化）できるが、技術スタック変更・制約緩和・CIゲート変更は `00` に従い「変更理由・影響範囲・ロールバック方針」を事前合意のうえ更新する。変更後は `python3 scripts/sync_ai_rules.py` で `AGENTS.md` へ同期する。
 
 ## 環境・プロファイル・依存
-- **プロファイル（`web-ui` / `backend-api` / `cli-tool`）:** {{PROJECT_PROFILE}}
+- **プロファイル（`web-ui` / `backend-api` / `cli-tool`、複合構成時は配列指定可）:** {{PROJECT_PROFILE}}
 - **技術スタック:** {{TECH_STACK}}
 - **使用AIエージェント:** {{AI_AGENT}}
 - **依存管理・タスクランナー:** {{PACKAGE_MANAGER_AND_PINNED_VERSIONS}}
