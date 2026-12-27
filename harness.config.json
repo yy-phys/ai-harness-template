@@ -1,5 +1,6 @@
 {
   "_initRequired": true,
+  "profile": "{{PROJECT_PROFILE}}",
   "boundary": {
     "sliceDir": "{{SLICE_DIR}}",
     "publicApiFiles": ["{{PUBLIC_API_FILE}}"],
@@ -28,7 +29,7 @@
   "verify": {
     "fullTriggerPaths": [],
     "task": [
-      { "name": "harness", "cmd": "node scripts/check-harness.mjs" },
+      { "name": "harness", "cmd": "python3 scripts/check_harness.py" },
       { "name": "static", "cmd": "{{STATIC_CHECK_CMD}}" },
       {
         "name": "unit",
@@ -47,11 +48,10 @@
       }
     ],
     "full": [
-      { "name": "harness", "cmd": "node scripts/check-harness.mjs" },
+      { "name": "harness", "cmd": "python3 scripts/check_harness.py" },
       { "name": "static", "cmd": "{{STATIC_CHECK_CMD}}" },
       { "name": "unit", "cmd": "{{FULL_UNIT_TEST_CMD}}" },
-      { "name": "e2e", "cmd": "{{FULL_E2E_CMD}}" },
-      { "name": "modern-web", "cmd": "{{AUDIT_MODERN_WEB_CMD}}" }
+      { "name": "e2e", "cmd": "{{FULL_E2E_CMD}}" }
     ]
   }
 }

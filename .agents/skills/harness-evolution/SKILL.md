@@ -22,8 +22,8 @@ description: 実行メトリクス（.harness/metrics.jsonl）や学習メモ（
 ## Track A: 自律昇格（足し算 / ラチェット強化・事前停止不要）
 1. 2回以上再発する失敗・機械判定できる規約を特定する。
 2. **言語ネイティブ Linter / コンパイラ / テストランナー設定**を第一選択にする（ルールを追加・変更した場合も、意図的違反フィクスチャを失敗させる**負の回帰テスト 1〜2 件**を併設し、設定上書きによるサイレント無効化を防ぐ）。
-3. ネイティブ機構で見ない層（テンプレート・CSSトークン・認可ラッパー・コード系マイグレーション・Write所有権等）のみ `scripts/project-checks/<name>.mjs` を追加し、サイレントな壊れを防ぐ**最小単体テスト（1〜2件）**を併設して `harness.config.json` の `customChecks` へ登録する。
-4. 機械化できた項目を `.ai-rules/20-project-mutable.md` から削除（卒業）し、`node scripts/sync-ai-rules.mjs` を実行する。
+3. ネイティブ機構で見ない層（テンプレート・CSSトークン・認可ラッパー・コード系マイグレーション・Write所有権等）のみ `scripts/project-checks/<name>.py`（または採用言語ネイティブ）を追加し、サイレントな壊れを防ぐ**最小単体テスト（1〜2件）**を併設して `harness.config.json` の `customChecks` へ登録する。
+4. 機械化できた項目を `.ai-rules/20-project-mutable.md` から削除（卒業）し、`python3 scripts/sync_ai_rules.py` を実行する。
 5. 繰り返し発生する専門ワークフローは **Project Skill**（`.agents/skills/<name>/SKILL.md`）へ、移行期間中だけの手順は卒業条件付きの **Temporary Skill** へ切り出す（総数目安: 5〜10個以内）。
 
 ## Track B: 定期剪定（引き算 / Pruning）
@@ -37,7 +37,7 @@ description: 実行メトリクス（.harness/metrics.jsonl）や学習メモ（
   - 削除・緩和を提案するときは、**対象ルールが不要である根拠（直近メトリクス・検証結果）と戻し方**を提示する。
 
 ## 完了条件（Check）
-1. `node --test scripts/check-harness.test.mjs` が終了コード `0` で通過。
+1. `python3 -m unittest discover -s scripts/tests -p "test_*.py" -v` が終了コード `0` で通過。
 2. `scripts/project-checks/*` を追加・変更した場合、その最小単体テストが通過。
-3. `node scripts/check-harness.mjs --all` が終了コード `0` で通過。
+3. `python3 scripts/check_harness.py --all` が終了コード `0` で通過。
 4. 昇格した項目・卒業削除したメモ/Skill・人間承認待ちの緩和候補を簡潔に一覧報告する。

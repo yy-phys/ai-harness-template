@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+
+sys.dont_write_bytecode = True
+
+from helpers import (
+    CHECK_HARNESS,
+    base_config,
+    cleanup_workspace,
+    make_workspace,
+    py_cmd,
+    read_metrics,
+    run_py,
+    write_json,
+)
+
+
+class TestSddTraceAudit(unittest.TestCase):
+    def test_sdd_validates_specs_regexes_exempt_and_skip(self) -> None:
+        root = make_workspace(
+            {
+                "harness.config.json": json.dumps(
+                    base_config(
+                        {
+                            "sdd": {
+                                "unitTestRegex": r"_test\.rs$",
+                                "e2eTestRegex": r"\.e2e\.ts$",
+                                "e2eExemptSlices": ["calc-core"],
+                            }
+                        }
+                    )
+                ),
+                "docs/PRODUCT_SPEC.md": "# Product\n- Cross-cutting invariants\n",
+                "src/features/tasks/SPEC.md": "# Feature: tasks\n- ok\n",
+                "src/features/tasks/tasks_test.rs": "// unit\n",
+                "src/features/tasks/tasks.e2e.ts": "// e2e\n",
+                "src/features/calc-core/SPEC.md": "# Feature: calc-core\n- pure\n",
+                "src/features/calc-core/calc_test.rs": "// unit\n",
+            }
+        )
+        try:
+            ok = run_py(CHECK_HARNESS, root, ["--only=sdd"])
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            (root / "src/features/tasks/tasks.e2e.ts").unlink()
+            fail_e2e = run_py(CHECK_HARNESS, root, ["--only=sdd"])
+            self.assertEqual(fail_e2e.returncode, 1)
+            self.assertIn("src/features/tasks に外部境界E2Eテストがありません", fail_e2e.stderr)
+
+            # requireE2eTest: false (e.g. pure library / cli-tool option) passes without E2E files
+            write_json(
+                root / "harness.config.json",
+                base_config(
+                    {
+                        "profile": "cli-tool",
+                        "sdd": {"unitTestRegex": r"_test\.rs$", "requireE2eTest": False},
+                    }
+                ),
+            )
+            self.assertEqual(run_py(CHECK_HARNESS, root, ["--only=sdd"]).returncode, 0)
+
+            (root / "docs/PRODUCT_SPEC.md").unlink()
+            miss_spec = run_py(CHECK_HARNESS, root, ["--only=sdd"])
+            self.assertEqual(miss_spec.returncode, 1)
+            self.assertIn("docs/PRODUCT_SPEC.md が存在しません", miss_spec.stderr)
+
+            (root / "docs/PRODUCT_SPEC.md").write_text("# Product\n- ok\n", encoding="utf-8")
+            cleanup_workspace(root / "src/features/tasks")
+            cleanup_workspace(root / "src/features/calc-core")
+            skip_res = run_py(CHECK_HARNESS, root, ["--only=sdd"])
+            self.assertEqual(skip_res.returncode, 0, skip_res.stderr)
+            self.assertIn("[SKIP] sdd:", skip_res.stdout)
+        finally:
+            cleanup_workspace(root)
+
+    def test_sdd_and_trace_support_separated_test_dirs_and_ignore_dotfiles(self) -> None:
+        root = make_workspace(
+            {
+                "harness.config.json": json.dumps(
+                    base_config(
+                        {
+                            "boundary": {"sliceDir": "lib/features", "publicApiFiles": ["feature.dart"]},
+                            "sdd": {
+                                "unitTestDir": "test/features",
+                                "e2eTestDir": "e2e/features",
+                                "unitTestRegex": r"_test\.dart$",
+                                "e2eTestRegex": r"_e2e\.py$",
+                            },
+                            "trace": {"enabled": True},
+                        }
+                    )
+                ),
+                "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
+                "lib/features/player/SPEC.md": "# Player\n- [ ] AC-01: move\n- [ ] AC-02: render\n",
+                "lib/features/player/feature.dart": "void move() {}\n",
+                "lib/features/player/.dart_tool/fake_test.dart": "// AC-99 must be ignored\n",
+                "test/features/player/player_test.dart": "// AC-01\nvoid main() {}\n",
+                "e2e/features/player/player_e2e.py": "# AC-02\ndef test_render(): pass\n",
+            }
+        )
+        try:
+            ok = run_py(CHECK_HARNESS, root, ["--only=sdd,trace"])
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            (root / "test/features/player/player_test.dart").write_text("// AC-99 orphan\n", encoding="utf-8")
+            fail = run_py(CHECK_HARNESS, root, ["--only=trace"])
+            self.assertEqual(fail.returncode, 1)
+            self.assertIn("受け入れ基準 'AC-01' を検証するテストがありません", fail.stderr)
+            self.assertIn("存在しない受け入れ基準 ID 'AC-99'", fail.stderr)
+        finally:
+            cleanup_workspace(root)
+
+    def test_migration_safety_blocks_destructive_ddl_and_audits_allows(self) -> None:
+        root = make_workspace({"harness.config.json": json.dumps(base_config())})
+        try:
+            skip = run_py(CHECK_HARNESS, root, ["--only=migration-safety"])
+            self.assertEqual(skip.returncode, 0, skip.stderr)
+            self.assertIn("[SKIP] migration-safety:", skip.stdout)
+
+            mig = root / "migrations/0002_update.sql"
+            mig.parent.mkdir(parents=True, exist_ok=True)
+            mig.write_text(
+                "\n".join(
+                    [
+                        "-- DROP TABLE ignored_comment;",
+                        "CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL);",
+                        "INSERT INTO audit_log (note) VALUES ('DROP TABLE users; TRUNCATE tasks;');",
+                        "ALTER TABLE tasks ADD COLUMN status TEXT NOT NULL DEFAULT 'todo';",
+                        "-- harness-allow: 参照削除リリース完了後の旧カラム削除フェーズ2",
+                        "ALTER TABLE tasks DROP COLUMN legacy_flag;",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            ok = run_py(CHECK_HARNESS, root, ["--only=migration-safety"])
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertIn("[INFO] harness-allow 検出 (1件)", ok.stdout)
+
+            mig.write_text(
+                "\n".join(
+                    [
+                        "ALTER TABLE tasks\n  ADD COLUMN tenant_id TEXT NOT NULL;",
+                        "ALTER TABLE tasks DROP COLUMN title;",
+                        "TRUNCATE TABLE tasks;",
+                        "DROP TABLE tasks;",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            fail = run_py(CHECK_HARNESS, root, ["--only=migration-safety"])
+            self.assertEqual(fail.returncode, 1)
+            self.assertIn("後方互換性のない NOT NULL カラム追加（DEFAULT 未指定）", fail.stderr)
+            self.assertIn("破壊的DDL (DROP COLUMN)", fail.stderr)
+            self.assertIn("データ全削除DDL (TRUNCATE)", fail.stderr)
+            self.assertIn("破壊的DDL (DROP TABLE)", fail.stderr)
+        finally:
+            cleanup_workspace(root)
+
+    def test_allow_stage_scans_source_files_across_languages(self) -> None:
+        root = make_workspace(
+            {
+                "harness.config.json": json.dumps(
+                    base_config({"fitness": {"enabled": True, "extraDirs": ["src/server"]}})
+                ),
+                "docs/PRODUCT_SPEC.md": "# Product\n",
+                "src/features/tasks/SPEC.md": "# harness-allow: markdown must be ignored\n",
+                "src/features/tasks/tasks.ts": "\n".join(
+                    [
+                        "// Note: avoid harness-allow in docs",
+                        'const url = "https://harness-allow:foo";',
+                        "export const stub = 1; // harness-allow: 外部決済APIの境界スタブ",
+                    ]
+                ),
+                "src/shared/helper.py": "# harness-allow: legacy api fallback\n",
+                "src/app/theme.css": "/* harness-allow: token override */\n",
+                "src/server/db.sql": "-- harness-allow: sql handled by migration-safety\n",
+            }
+        )
+        try:
+            ok = run_py(CHECK_HARNESS, root, ["--only=allow"])
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertIn("[INFO] harness-allow 検出 (3件)", ok.stdout)
+            self.assertIn("src/features/tasks/tasks.ts:3 - 外部決済APIの境界スタブ", ok.stdout)
+            self.assertIn("src/shared/helper.py:1 - legacy api fallback", ok.stdout)
+            self.assertIn("src/app/theme.css:1 - token override", ok.stdout)
+            self.assertEqual(read_metrics(root)[-1]["allowCount"], 3)
+
+            (root / "src/server/short.ts").write_text("export const x = 1; // harness-allow: ok\n", encoding="utf-8")
+            short = run_py(CHECK_HARNESS, root, ["--only=allow"])
+            self.assertEqual(short.returncode, 1)
+            self.assertIn("src/server/short.ts:1: harness-allow の理由が不足しています", short.stderr)
+
+            (root / "src/server/short.ts").write_text("export const x = 1; // harness-allow\n", encoding="utf-8")
+            empty = run_py(CHECK_HARNESS, root, ["--only=allow"])
+            self.assertEqual(empty.returncode, 1)
+            self.assertIn("src/server/short.ts:1: harness-allow の理由が不足しています", empty.stderr)
+        finally:
+            cleanup_workspace(root)
+
+    def test_custom_stage_skips_passes_and_fails(self) -> None:
+        root = make_workspace({"harness.config.json": json.dumps(base_config({"customChecks": []}))})
+        try:
+            skip = run_py(CHECK_HARNESS, root, ["--only=custom"])
+            self.assertEqual(skip.returncode, 0, skip.stderr)
+            self.assertIn("[SKIP] custom", skip.stdout)
+
+            write_json(
+                root / "harness.config.json",
+                base_config(
+                    {
+                        "customChecks": [
+                            {
+                                "name": "fail-check",
+                                "cmd": py_cmd("import sys; print('raw button', file=sys.stderr); sys.exit(1)"),
+                            }
+                        ]
+                    }
+                ),
+            )
+            fail = run_py(CHECK_HARNESS, root, ["--only=custom"])
+            self.assertEqual(fail.returncode, 1)
+            self.assertIn("customCheck 'fail-check' が失敗しました", fail.stderr)
+            self.assertIn("raw button", fail.stderr)
+        finally:
+            cleanup_workspace(root)
+
+
+if __name__ == "__main__":
+    unittest.main()

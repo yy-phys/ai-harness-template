@@ -1,0 +1,255 @@
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any, Callable
+
+from .common import PLACEHOLDER_RE, is_configured
+
+VALID_PROFILES = ("web-ui", "backend-api", "cli-tool")
+
+TOP_KEYS = frozenset(
+    {
+        "_initRequired",
+        "profile",
+        "boundary",
+        "sdd",
+        "trace",
+        "migrationSafety",
+        "fitness",
+        "telemetry",
+        "customChecks",
+        "verify",
+    }
+)
+
+
+def is_bool(v: object) -> bool:
+    return isinstance(v, bool)
+
+
+def is_str(v: object) -> bool:
+    return isinstance(v, str)
+
+
+def is_str_or_none(v: object) -> bool:
+    return v is None or isinstance(v, str)
+
+
+def is_str_list(v: object) -> bool:
+    return isinstance(v, list) and all(isinstance(item, str) for item in v)
+
+
+def is_number(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+
+
+def is_positive_number(v: object) -> bool:
+    return is_number(v) and float(v) > 0
+
+
+def is_unit_interval(v: object) -> bool:
+    return is_number(v) and 0 < float(v) <= 1
+
+
+def is_number_ge(minimum: float) -> Callable[[object], bool]:
+    return lambda v: is_number(v) and float(v) >= minimum
+
+
+def is_slice_path_patterns(v: object) -> bool:
+    return is_str_list(v) and all((not is_configured(p)) or ("{slice}" in p) for p in v)  # type: ignore[union-attr]
+
+
+def is_list(v: object) -> bool:
+    return isinstance(v, list)
+
+
+SECTIONS: dict[str, dict[str, tuple[str, Callable[[object], bool]]]] = {
+    "boundary": {
+        "sliceDir": ("string|null", is_str_or_none),
+        "sliceDirs": ("string[]", is_str_list),
+        "slicePathPatterns": ("string[] (each containing {slice})", is_slice_path_patterns),
+        "publicApiFiles": ("string[]", is_str_list),
+        "sharedDir": ("string|null", is_str_or_none),
+        "sharedUiDir": ("string|null", is_str_or_none),
+        "sharedDomainDir": ("string|null", is_str_or_none),
+        "appDir": ("string|null", is_str_or_none),
+    },
+    "sdd": {
+        "productSpecPath": ("string|null", is_str_or_none),
+        "specFileName": ("string", is_str),
+        "maxSpecLines": ("number", is_positive_number),
+        "unitTestDir": ("string|null", is_str_or_none),
+        "e2eTestDir": ("string|null", is_str_or_none),
+        "unitTestRegex": ("string", is_str),
+        "e2eTestRegex": ("string", is_str),
+        "requireUnitTest": ("boolean", is_bool),
+        "requireE2eTest": ("boolean", is_bool),
+        "e2eExemptSlices": ("string[]", is_str_list),
+    },
+    "trace": {
+        "enabled": ("boolean", is_bool),
+        "acPattern": ("string", is_str),
+    },
+    "migrationSafety": {
+        "enabled": ("boolean", is_bool),
+        "dirs": ("string[]", is_str_list),
+    },
+    "fitness": {
+        "enabled": ("boolean", is_bool),
+        "failOnWarn": ("boolean", is_bool),
+        "maxSlices": ("number", is_positive_number),
+        "maxFilesPerSlice": ("number", is_positive_number),
+        "maxFileLines": ("number", is_positive_number),
+        "maxSharedRatio": ("number (0-1]", is_unit_interval),
+        "maxVerifyTaskSec": ("number", is_positive_number),
+        "maxVerifyFullSec": ("number", is_positive_number),
+        "maxFullEscalationRate": ("number (0-1]", is_unit_interval),
+        "maxDirectFullRate": ("number (0-1]", is_unit_interval),
+        "minTelemetryRuns": ("number (>=1)", is_number_ge(1)),
+        "repeatedFailureThreshold": ("number (>=2)", is_number_ge(2)),
+        "failureRecoveryPasses": ("number (>=1)", is_number_ge(1)),
+        "maxCoChangeSlices": ("number (>=2)", is_number_ge(2)),
+        "maxMutableLines": ("number", is_positive_number),
+        "maxSkills": ("number", is_positive_number),
+        "extraDirs": ("string[]", is_str_list),
+    },
+    "telemetry": {
+        "enabled": ("boolean", is_bool),
+        "path": ("string|null", is_str_or_none),
+        "maxEntries": ("number", is_positive_number),
+    },
+    "verify": {
+        "fullTriggerPaths": ("string[]", is_str_list),
+        "task": ("array", is_list),
+        "full": ("array", is_list),
+    },
+}
+
+BOOL_SHORTHAND_SECTIONS = frozenset({"trace", "fitness", "telemetry"})
+
+
+def get_profile(config: dict[str, Any]) -> str:
+    raw = config.get("profile")
+    if isinstance(raw, str) and raw in VALID_PROFILES:
+        return raw
+    return "web-ui"
+
+
+def validate_config(config: object) -> list[dict[str, str]]:
+    violations: list[dict[str, str]] = []
+    if not isinstance(config, dict):
+        return [
+            {
+                "msg": "harness.config.json のルートは JSON オブジェクトである必要があります",
+                "fix": "harness.config.json をオブジェクト形式で記述してください",
+            }
+        ]
+
+    for key in config.keys():
+        if key not in TOP_KEYS:
+            valid = ", ".join(sorted(TOP_KEYS))
+            violations.append(
+                {
+                    "msg": f"harness.config.json に未知のキー '{key}' があります",
+                    "fix": f"タイポを確認し、有効なキーのみ記述してください（有効なトップレベルキー: {valid}）",
+                }
+            )
+
+    if "_initRequired" in config and not isinstance(config["_initRequired"], bool):
+        violations.append(
+            {
+                "msg": "harness.config.json の '_initRequired' は boolean である必要があります",
+                "fix": "初期化完了時は '_initRequired' を削除してください",
+            }
+        )
+
+    if "profile" in config and config["profile"] is not None:
+        profile_val = config["profile"]
+        is_init_placeholder = (
+            config.get("_initRequired") is True
+            and isinstance(profile_val, str)
+            and PLACEHOLDER_RE.fullmatch(profile_val.strip()) is not None
+        )
+        if not is_init_placeholder and profile_val not in VALID_PROFILES:
+            allowed = " | ".join(VALID_PROFILES)
+            violations.append(
+                {
+                    "msg": f"harness.config.json の 'profile' は {allowed} のいずれかである必要があります (現在値: {profile_val!r})",
+                    "fix": f"harness.config.json の 'profile' を {allowed} のいずれかに設定してください",
+                }
+            )
+
+    if "customChecks" in config and not isinstance(config["customChecks"], list):
+        violations.append(
+            {
+                "msg": "harness.config.json の 'customChecks' は array である必要があります",
+                "fix": "harness.config.json の 'customChecks' を配列形式で設定してください",
+            }
+        )
+
+    for section, field_spec in SECTIONS.items():
+        if section not in config or config[section] is None:
+            continue
+        val = config[section]
+        if section in BOOL_SHORTHAND_SECTIONS and isinstance(val, bool):
+            continue
+        if not isinstance(val, dict):
+            violations.append(
+                {
+                    "msg": f"harness.config.json の '{section}' はオブジェクトである必要があります",
+                    "fix": f"harness.config.json の '{section}' をオブジェクト形式で記述してください",
+                }
+            )
+            continue
+        allowed_keys = ", ".join(field_spec.keys())
+        for k, item in val.items():
+            if k not in field_spec:
+                violations.append(
+                    {
+                        "msg": f"harness.config.json の '{section}' に未知のキー '{k}' があります",
+                        "fix": f"タイポを確認してください（{section} の有効キー: {allowed_keys}）",
+                    }
+                )
+                continue
+            expected, check_fn = field_spec[k]
+            if not check_fn(item):
+                violations.append(
+                    {
+                        "msg": f"harness.config.json の '{section}.{k}' は {expected} である必要があります",
+                        "fix": f"harness.config.json の '{section}.{k}' を {expected} 形式で設定してください",
+                    }
+                )
+
+    return violations
+
+
+def load_config(root: Path) -> dict[str, Any]:
+    config_path = root / "harness.config.json"
+    if not config_path.exists():
+        return {
+            "ok": False,
+            "violations": [
+                {
+                    "msg": "harness.config.json が存在しません",
+                    "fix": "テンプレートから harness.config.json を配置し、ブートストラップ手順で確定値を記入してください",
+                }
+            ],
+        }
+    try:
+        parsed = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        return {
+            "ok": False,
+            "violations": [
+                {
+                    "msg": f"harness.config.json のJSON構文エラー: {err}",
+                    "fix": "harness.config.json の構文を修正してください",
+                }
+            ],
+        }
+    config_violations = validate_config(parsed)
+    if config_violations:
+        return {"ok": False, "violations": config_violations}
+    return {"ok": True, "config": parsed}

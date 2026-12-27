@@ -1,9 +1,9 @@
 <!-- INIT_REQUIRED -->
-# AI-Driven Web App Template
+# AI-Driven App Template
 
-言語・フレームワーク非依存（薄い汎用コア＋スタックネイティブ拡張）・軽量 SDD・実ブラウザ E2E・単一ランナー検証を備え、個人・小規模から業務中規模まで精度を落とさず段階拡張できる Web アプリ向けテンプレートです。
+言語・フレームワーク非依存・マルチプロファイル（`web-ui` / `backend-api` / `cli-tool`）対応の開発テンプレートです。**Python 3.9+ 標準ライブラリのみ（ゼロ依存）・POSIX 前提**の薄い汎用ハーネスと、独立評価・自律進化・規模適応のための 4 つの Core Skills を備え、Node.js を必須とせずに個人小規模から業務中規模まで継続開発できます。
 
-> 本 `README.md` はテンプレート導入用の最小クイックスタートです。初回ブートストラップ完了時に**開発対象アプリ向けの説明書（概要・起動方法・検証コマンド）へ書き換え**られます。テンプレートの設計思想・構成詳細・ハーネス仕様・保守手順は [docs/TEMPLATE_GUIDE.md](docs/TEMPLATE_GUIDE.md) を参照してください。
+> 本 `README.md` はテンプレート導入用の最小クイックスタートです。初回ブートストラップ完了時に**開発対象プロジェクト向けの説明書（概要・起動/実行方法・検証コマンド）へ書き換え**られます。設計思想・ハーネス仕様・保守手順は [docs/TEMPLATE_GUIDE.md](docs/TEMPLATE_GUIDE.md) を参照してください。
 
 ---
 
@@ -23,10 +23,10 @@ cd <new-app>
 クローンしたリポジトリを AI エージェントで開き、最初のプロンプトで次を指示します。
 
 ```text
-BOOTSTRAP.md を読み込み、手順に沿って初回設定とアプリ土台のスキャフォールディングを進めてください。
+BOOTSTRAP.md を読み込み、手順に沿って初回設定とプロジェクト土台のスキャフォールディングを進めてください。
 ```
 
-最小限の確認と1回の構成合意を経て、設定ファイルの確定・Gitフック有効化・`AGENTS.md` 生成・アプリ土台とE2E基盤の初期化までを一貫して進められます（`AGENTS.md` を自動読み込みしないエージェントでは、ルートに `@AGENTS.md` を参照する入口ファイルを1行追加してください）。
+プロファイル（`web-ui` / `backend-api` / `cli-tool`）と技術スタックを1往復で合意し、設定確定・Gitフック有効化・`AGENTS.md` 生成・土台と外部境界 E2E 基盤の初期化までを一貫して進められます（`AGENTS.md` 非自動読込エージェントでは `@AGENTS.md` を参照する1行の入口ファイルを追加）。
 
 ### 3. 差分を確認して初回コミット＆開発開始
 AI の完了報告と `git diff` を確認し、問題なければコミット＆push して機能開発を開始します。
@@ -34,14 +34,14 @@ AI の完了報告と `git diff` を確認し、問題なければコミット�
 ```bash
 git status
 git diff
-git add -A && git commit -m "chore: bootstrap and scaffold web app"
+git add -A && git commit -m "chore: bootstrap and scaffold project"
 git push -u origin main
 ```
 
 ---
 
 ## テンプレート保守・詳細ドキュメント
-- 動作前提: Node.js 20+ および POSIX シェル環境（macOS / Linux / WSL / Git Bash）
-- 構成特徴: Goal + Check 型の薄い `AGENTS.md`・7ステージ抽象ハーネス（`allow`・`fitness` 含む）・`.harness/metrics.jsonl` 生テレメトリ・`.agents/skills/`（Core Skills 3本：`architecture-evolution` / `harness-evolution` / `independent-evaluate`）
+- 動作前提: **POSIX 環境（Linux / macOS / WSL）＋ Python 3.9+（標準ライブラリのみ・Node.js 不要）**
+- 構成特徴: Goal + Check 型の薄い `AGENTS.md`・7ステージ抽象ハーネス（`scripts/harness/` モジュール分割）・`.harness/metrics.jsonl` 生テレメトリ・`.agents/skills/`（Core Skills 4本：`architecture-evolution` / `harness-evolution` / `independent-evaluate` / `web-ui-quality`）
 - 設計思想・ファイル構成・ハーネス仕様・保守手順: [docs/TEMPLATE_GUIDE.md](docs/TEMPLATE_GUIDE.md)
-- ハーネス自己テスト実行: `node --test scripts/check-harness.test.mjs`
+- ハーネス自己テスト実行: `python3 -m unittest discover -s scripts/tests -p "test_*.py" -v`

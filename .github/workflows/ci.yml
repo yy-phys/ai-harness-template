@@ -65,38 +65,45 @@ jobs:
             fi
           fi
 
-      - name: Setup Node.js (template self-test)
+      - name: Setup Python (template self-test)
         if: steps.state.outputs.initialized == 'false'
-        uses: actions/setup-node@v4
+        uses: actions/setup-python@v5
         with:
-          node-version: "22"
+          python-version: "3.12"
 
       - name: Run harness self-tests (template mode)
         if: steps.state.outputs.initialized == 'false'
-        run: node --test scripts/check-harness.test.mjs
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s scripts/tests -p "test_*.py" -v
 
-      - name: Setup Node.js
+      - name: Setup Python
         if: steps.state.outputs.initialized == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-python@v5
         with:
-          node-version: "{{CI_NODE_VERSION}}"
+          python-version: "{{CI_PYTHON_VERSION}}"
 
       - name: Run harness self-tests
         if: steps.state.outputs.initialized == 'true'
-        run: node --test scripts/check-harness.test.mjs
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s scripts/tests -p "test_*.py" -v
 
       - name: Run check:harness
         if: steps.state.outputs.initialized == 'true'
-        run: node scripts/check-harness.mjs
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 scripts/check_harness.py
 
       - name: Summarize Architecture & Harness Fitness
         if: steps.state.outputs.initialized == 'true'
         shell: bash
         env:
           HARNESS_NO_TELEMETRY: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
         run: |
           set +e
-          fitness_out="$(node scripts/check-harness.mjs --only=fitness 2>&1)"
+          fitness_out="$(python3 scripts/check_harness.py --only=fitness 2>&1)"
           fitness_rc=$?
           set -e
           echo "$fitness_out"
@@ -125,7 +132,7 @@ jobs:
           core_hits="$(
             git diff --no-renames --name-only "${BASE_SHA}...HEAD" | while IFS= read -r file; do
               case "$file" in
-                .ai-rules/00-core-immutable.md|.agents/skills/architecture-evolution/SKILL.md|.agents/skills/harness-evolution/SKILL.md|.agents/skills/independent-evaluate/SKILL.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|scripts/check-harness.test.mjs|scripts/verify-task.mjs|scripts/verify-full.mjs|.githooks/pre-commit)
+                .ai-rules/00-core-immutable.md|.agents/skills/architecture-evolution/SKILL.md|.agents/skills/harness-evolution/SKILL.md|.agents/skills/independent-evaluate/SKILL.md|.agents/skills/web-ui-quality/SKILL.md|scripts/sync_ai_rules.py|scripts/check_harness.py|scripts/verify_task.py|scripts/verify_full.py|scripts/harness/*|scripts/tests/*|.githooks/pre-commit)
                   printf '%s\n' "$file"
                   ;;
               esac
@@ -182,7 +189,8 @@ jobs:
         if: steps.state.outputs.initialized == 'true' && github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/verify-task.mjs --review-surface --github-summary --base="${BASE_SHA}"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 scripts/verify_task.py --review-surface --github-summary --base="${BASE_SHA}"
 
   verify-full:
     name: Full Verification (verify:full)
@@ -193,17 +201,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          node-version: "{{CI_NODE_VERSION}}"
+          python-version: "{{CI_PYTHON_VERSION}}"
 
       - name: Setup runtime and install dependencies
         shell: bash
         run: |
           {{CI_INSTALL_CMD}}
 
-      - name: Install E2E browser dependencies
+      - name: Install E2E dependencies (if applicable)
         shell: bash
         run: |
           {{CI_E2E_SETUP_CMD}}
@@ -212,6 +220,7 @@ jobs:
         shell: bash
         env:
           CI: "true"
+          PYTHONDONTWRITEBYTECODE: "1"
         run: |
           {{CI_VERIFY_FULL_CMD}}
 

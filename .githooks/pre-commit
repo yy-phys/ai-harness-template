@@ -33,7 +33,7 @@ if git rev-parse --verify HEAD >/dev/null 2>&1; then
   core_hits="$(
     git diff --cached --no-renames --name-only | while IFS= read -r file; do
       case "$file" in
-        .ai-rules/00-core-immutable.md|.agents/skills/architecture-evolution/SKILL.md|.agents/skills/harness-evolution/SKILL.md|.agents/skills/independent-evaluate/SKILL.md|scripts/sync-ai-rules.mjs|scripts/check-harness.mjs|scripts/check-harness.test.mjs|scripts/verify-task.mjs|scripts/verify-full.mjs|.githooks/pre-commit)
+        .ai-rules/00-core-immutable.md|.agents/skills/architecture-evolution/SKILL.md|.agents/skills/harness-evolution/SKILL.md|.agents/skills/independent-evaluate/SKILL.md|.agents/skills/web-ui-quality/SKILL.md|scripts/sync_ai_rules.py|scripts/check_harness.py|scripts/verify_task.py|scripts/verify_full.py|scripts/harness/*|scripts/tests/*|.githooks/pre-commit)
           printf '%s\n' "$file"
           ;;
       esac
@@ -54,7 +54,7 @@ if git rev-parse --verify HEAD >/dev/null 2>&1; then
   fi
 fi
 
-# 4. Project Configuration・現場拡張ハーネス（合意のうえ更新可）の変更検知・可視化（ブロックはしない）
+# 4. Project Configuration・現場拡張ハーネス（合意・強化）の変更検知・可視化（ブロックはしない）
 config_hits="$(
   git diff --cached --no-renames --name-only | while IFS= read -r file; do
     case "$file" in
@@ -74,11 +74,11 @@ fi
 # 5. 軽量ハーネス7ステージチェック（rules・sdd・trace・migration-safety・allow・fitness・custom）
 other_unstaged="$(git status --porcelain | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$other_unstaged" ]; then
-  echo "[pre-commit] WARNING: Unstaged working-tree changes detected; check-harness validates the working tree, not only staged content." >&2
+  echo "[pre-commit] WARNING: Unstaged working-tree changes detected; check_harness validates the working tree, not only staged content." >&2
 fi
-if ! command -v node >/dev/null 2>&1; then
-  echo "[pre-commit] ERROR: 'node' command not found in PATH." >&2
-  echo "  Install Node.js 20+ and ensure it is available in non-interactive shells (e.g. nvm/fnm/volta or GUI Git client PATH)." >&2
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "[pre-commit] ERROR: 'python3' command not found in PATH." >&2
+  echo "  Install Python 3.9+ and ensure 'python3' is available in non-interactive shells." >&2
   exit 1
 fi
-node scripts/check-harness.mjs
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_harness.py

@@ -9,11 +9,11 @@ description: 規模拡大や構造劣化の兆候（fitness 警告・共有領�
 開発規模の変化に合わせてモジュール境界・データ所有権・検証構造を継続的に最適化し、複雑さの蓄積によるAI駆動開発の失速を防ぐ。
 
 ## 起動条件
-- `node scripts/check-harness.mjs` の `fitness` ステージで `[WARN]`（または `[FAIL]`）が発生したとき
+- `python3 scripts/check_harness.py` の `fitness` ステージで `[WARN]`（または `[FAIL]`）が発生したとき
 - マイルストーン・規模転換期（スライス数倍増など）の定期アーキテクチャ点検
 
 ## 最初に読む生素材（要約ではなく一次情報）
-1. `node scripts/check-harness.mjs --only=fitness --all` の生出力
+1. `python3 scripts/check_harness.py --only=fitness --all` の生出力
 2. `.harness/metrics.jsonl`（存在時）— 検証所要時間、`verify:full` 昇格理由、失敗履歴
 3. `git log --name-only -n 30` — 複数スライスの同時変更（ホットスポット）や中央ファイル集中度
 4. 採用言語のネイティブ依存解析（循環依存・ファンイン/ファンアウト・未使用公開シンボル）
@@ -40,4 +40,4 @@ description: 規模拡大や構造劣化の兆候（fitness 警告・共有領�
 1. 対象となった `fitness` 警告・遅延・ホットスポットが改善または解消されている。
 2. `verify:full` が終了コード `0` で通過している。
 3. 変更前後の**生数値比較**（例: スライス最大行数、共有比率、昇格率、`verify:task` / `verify:full` 所要秒数）を報告に含める。
-4. 構造変更が `10-project-config.md` や `harness.config.json` に及んだ場合は `node scripts/sync-ai-rules.mjs` を実行済み。
+4. 構造変更が `10-project-config.md` や `harness.config.json` に及んだ場合は `python3 scripts/sync_ai_rules.py` を実行済み。
