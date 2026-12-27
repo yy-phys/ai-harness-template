@@ -32,6 +32,7 @@
 | `.ai-rules/20-project-mutable.md` | AI自律学習メモ（上限50行・完了ゲート連携） | **Mutable** | 知見獲得時に更新 → `AGENTS.md` 同期 |
 | `AGENTS.md` | `.ai-rules/{00,10,20}` から自動生成される規範 | 自動生成物 | `python3 scripts/sync_ai_rules.py` で同期 |
 | `docs/PRODUCT_SPEC.md` | Why・中核データ不変条件・横断業務ルール | 仕様 | 横断制約変更時のみ更新 |
+| `docs/examples/check_code_migrations.py` | ORM コード系マイグレーション破壊的操作検査の `customChecks` 雛形（標準ライブラリのみ） | 任意雛形 | 必要時 `scripts/project-checks/` へコピー |
 | `DESIGN.md` | UI の視覚言語 7 セクション（`web-ui` のみ必須） | デザイン規範 | `backend-api` / `cli-tool` では削除 |
 | `.agents/skills/architecture-evolution/SKILL.md` | 規模変化・`fitness` 警告時のアーキテクチャ段階最適化（Core Skill） | **Core Rules**（ロック） | 原則固定 |
 | `.agents/skills/harness-evolution/SKILL.md` | 生テレメトリ・学習メモからの自律昇格と剪定（Core Skill） | **Core Rules**（ロック） | 原則固定 |
@@ -118,6 +119,7 @@ python3 scripts/verify_full.py
     "full": [
       { "name": "harness", "cmd": "python3 scripts/check_harness.py" },
       { "name": "static", "cmd": "cargo fmt --check && cargo clippy --all-targets -- -D warnings" },
+      { "name": "security", "cmd": "cargo audit" },
       { "name": "unit", "cmd": "cargo test" },
       { "name": "e2e", "cmd": "pytest tests/e2e" }
     ]
@@ -161,12 +163,15 @@ python3 scripts/verify_full.py
     "full": [
       { "name": "harness", "cmd": "python3 scripts/check_harness.py" },
       { "name": "static", "cmd": "go vet ./..." },
+      { "name": "security", "cmd": "govulncheck ./..." },
       { "name": "unit", "cmd": "go test ./..." },
       { "name": "e2e", "cmd": "go test -tags=e2e ./..." }
     ]
   }
 }
 ```
+
+> `security` スロットが不要な構成では `null` を設定すると自動で `[SKIP]` されます。SQL ではなくコード系 ORM マイグレーション（Alembic / Django / Rails / Prisma / TypeORM 等）を採用する場合は、`docs/examples/check_code_migrations.py` を `scripts/project-checks/` へコピーして `customChecks` へ登録できます（最小の単体テスト併設を推奨）。
 
 ---
 

@@ -27,9 +27,13 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 tmp_pp=""
+tmp_tree=""
 cleanup_tmp() {
   if [ -n "$tmp_pp" ] && [ -f "$tmp_pp" ]; then
     rm -f "$tmp_pp"
+  fi
+  if [ -n "$tmp_tree" ] && [ -d "$tmp_tree" ]; then
+    rm -rf "$tmp_tree"
   fi
 }
 trap cleanup_tmp EXIT
@@ -80,9 +84,14 @@ if [ -n "$config_hits" ]; then
   echo "  Ensure the reason, impact, and rollback plan are agreed and AGENTS.md / docs remain in sync." >&2
 fi
 
-# 5. 軽量ハーネス7ステージチェック（rules・sdd・trace・migration-safety・allow・fitness・custom）
+# 5. 軽量ハーネス7ステージチェック（未ステージ変更がある場合はステージ済みスナップショットで内容検証）
 other_unstaged="$(git status --porcelain | awk 'substr($0, 2, 1) != " "')"
 if [ -n "$other_unstaged" ]; then
-  echo "[pre-commit] WARNING: Unstaged working-tree changes detected; check_harness validates the working tree, not only staged content." >&2
+  echo "[pre-commit] NOTICE: Unstaged working-tree changes detected; validating staged snapshot for rules/sdd/trace/migration-safety/allow." >&2
+  tmp_tree="$(mktemp -d)"
+  git checkout-index --all --prefix="$tmp_tree/"
+  HARNESS_NO_TELEMETRY=1 PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_harness.py --root="$tmp_tree" --only=rules,sdd,trace,migration-safety,allow
+  PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_harness.py --only=fitness,custom
+else
+  PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_harness.py
 fi
-PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_harness.py

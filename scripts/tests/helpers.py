@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import importlib
 import json
 import os
 import shutil
@@ -43,6 +45,56 @@ def run_py(
         env.update(env_extra)
     args = [sys.executable, str(script_path), f"--root={root_dir}", *(extra_args or [])]
     return subprocess.run(args, capture_output=True, text=True, env=env)
+
+
+def run_inproc(
+    script_path: Path,
+    root_dir: Path,
+    extra_args: list[str] | None = None,
+    env_extra: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    if script_path.resolve().parent != SCRIPTS_DIR.resolve():
+        return run_py(script_path, root_dir, extra_args, env_extra)
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))
+    mod = importlib.import_module(script_path.stem)
+    args = [str(script_path), f"--root={root_dir}", *(extra_args or [])]
+    saved_argv = sys.argv
+    saved_env = dict(os.environ)
+    saved_out_fd = os.dup(1)
+    saved_err_fd = os.dup(2)
+    rc = 0
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as out_f, tempfile.TemporaryFile(
+        mode="w+t", encoding="utf-8"
+    ) as err_f:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(out_f.fileno(), 1)
+        os.dup2(err_f.fileno(), 2)
+        try:
+            sys.argv = args
+            os.environ["HARNESS_ROOT"] = str(root_dir)
+            os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+            if env_extra:
+                os.environ.update(env_extra)
+            with contextlib.redirect_stdout(out_f), contextlib.redirect_stderr(err_f):
+                try:
+                    rc = int(mod.main())
+                except SystemExit as exc:
+                    rc = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        finally:
+            out_f.flush()
+            err_f.flush()
+            os.dup2(saved_out_fd, 1)
+            os.dup2(saved_err_fd, 2)
+            os.close(saved_out_fd)
+            os.close(saved_err_fd)
+            sys.argv = saved_argv
+            os.environ.clear()
+            os.environ.update(saved_env)
+        out_f.seek(0)
+        err_f.seek(0)
+        return subprocess.CompletedProcess(args, rc, out_f.read(), err_f.read())
 
 
 def run_git(
@@ -96,11 +148,11 @@ def base_config(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         "task": [
             {
                 "name": "unit",
-                "cmd": py_cmd("print('unit:{slice}')"),
-                "cmdWhenNoSlice": py_cmd("print('unit:all')"),
+                "cmd": "printf 'unit:{slice}\\n'",
+                "cmdWhenNoSlice": "printf 'unit:all\\n'",
             }
         ],
-        "full": [{"name": "all", "cmd": py_cmd("print('full:ok')")}],
+        "full": [{"name": "all", "cmd": "printf 'full:ok\\n'"}],
     }
     cfg: dict[str, Any] = {
         "profile": ov.get("profile", "web-ui"),

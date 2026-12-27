@@ -8,11 +8,12 @@ sys.dont_write_bytecode = True
 
 from helpers import (
     CHECK_HARNESS,
+    REPO_ROOT,
     base_config,
     cleanup_workspace,
     make_workspace,
-    py_cmd,
     read_metrics,
+    run_inproc,
     run_py,
     write_json,
 )
@@ -46,7 +47,7 @@ class TestSddTraceAudit(unittest.TestCase):
             self.assertEqual(ok.returncode, 0, ok.stderr)
 
             (root / "src/features/tasks/tasks.e2e.ts").unlink()
-            fail_e2e = run_py(CHECK_HARNESS, root, ["--only=sdd"])
+            fail_e2e = run_inproc(CHECK_HARNESS, root, ["--only=sdd"])
             self.assertEqual(fail_e2e.returncode, 1)
             self.assertIn("src/features/tasks に外部境界E2Eテストがありません", fail_e2e.stderr)
 
@@ -60,17 +61,17 @@ class TestSddTraceAudit(unittest.TestCase):
                     }
                 ),
             )
-            self.assertEqual(run_py(CHECK_HARNESS, root, ["--only=sdd"]).returncode, 0)
+            self.assertEqual(run_inproc(CHECK_HARNESS, root, ["--only=sdd"]).returncode, 0)
 
             (root / "docs/PRODUCT_SPEC.md").unlink()
-            miss_spec = run_py(CHECK_HARNESS, root, ["--only=sdd"])
+            miss_spec = run_inproc(CHECK_HARNESS, root, ["--only=sdd"])
             self.assertEqual(miss_spec.returncode, 1)
             self.assertIn("docs/PRODUCT_SPEC.md が存在しません", miss_spec.stderr)
 
             (root / "docs/PRODUCT_SPEC.md").write_text("# Product\n- ok\n", encoding="utf-8")
             cleanup_workspace(root / "src/features/tasks")
             cleanup_workspace(root / "src/features/calc-core")
-            skip_res = run_py(CHECK_HARNESS, root, ["--only=sdd"])
+            skip_res = run_inproc(CHECK_HARNESS, root, ["--only=sdd"])
             self.assertEqual(skip_res.returncode, 0, skip_res.stderr)
             self.assertIn("[SKIP] sdd:", skip_res.stdout)
         finally:
@@ -102,11 +103,11 @@ class TestSddTraceAudit(unittest.TestCase):
             }
         )
         try:
-            ok = run_py(CHECK_HARNESS, root, ["--only=sdd,trace"])
+            ok = run_inproc(CHECK_HARNESS, root, ["--only=sdd,trace"])
             self.assertEqual(ok.returncode, 0, ok.stderr)
 
             (root / "test/features/player/player_test.dart").write_text("// AC-99 orphan\n", encoding="utf-8")
-            fail = run_py(CHECK_HARNESS, root, ["--only=trace"])
+            fail = run_inproc(CHECK_HARNESS, root, ["--only=trace"])
             self.assertEqual(fail.returncode, 1)
             self.assertIn("受け入れ基準 'AC-01' を検証するテストがありません", fail.stderr)
             self.assertIn("存在しない受け入れ基準 ID 'AC-99'", fail.stderr)
@@ -116,7 +117,7 @@ class TestSddTraceAudit(unittest.TestCase):
     def test_migration_safety_blocks_destructive_ddl_and_audits_allows(self) -> None:
         root = make_workspace({"harness.config.json": json.dumps(base_config())})
         try:
-            skip = run_py(CHECK_HARNESS, root, ["--only=migration-safety"])
+            skip = run_inproc(CHECK_HARNESS, root, ["--only=migration-safety"])
             self.assertEqual(skip.returncode, 0, skip.stderr)
             self.assertIn("[SKIP] migration-safety:", skip.stdout)
 
@@ -135,7 +136,7 @@ class TestSddTraceAudit(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            ok = run_py(CHECK_HARNESS, root, ["--only=migration-safety"])
+            ok = run_inproc(CHECK_HARNESS, root, ["--only=migration-safety"])
             self.assertEqual(ok.returncode, 0, ok.stderr)
             self.assertIn("[INFO] harness-allow 検出 (1件)", ok.stdout)
 
@@ -150,7 +151,7 @@ class TestSddTraceAudit(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            fail = run_py(CHECK_HARNESS, root, ["--only=migration-safety"])
+            fail = run_inproc(CHECK_HARNESS, root, ["--only=migration-safety"])
             self.assertEqual(fail.returncode, 1)
             self.assertIn("後方互換性のない NOT NULL カラム追加（DEFAULT 未指定）", fail.stderr)
             self.assertIn("破壊的DDL (DROP COLUMN)", fail.stderr)
@@ -180,7 +181,7 @@ class TestSddTraceAudit(unittest.TestCase):
             }
         )
         try:
-            ok = run_py(CHECK_HARNESS, root, ["--only=allow"])
+            ok = run_inproc(CHECK_HARNESS, root, ["--only=allow"])
             self.assertEqual(ok.returncode, 0, ok.stderr)
             self.assertIn("[INFO] harness-allow 検出 (3件)", ok.stdout)
             self.assertIn("src/features/tasks/tasks.ts:3 - 外部決済APIの境界スタブ", ok.stdout)
@@ -189,12 +190,12 @@ class TestSddTraceAudit(unittest.TestCase):
             self.assertEqual(read_metrics(root)[-1]["allowCount"], 3)
 
             (root / "src/server/short.ts").write_text("export const x = 1; // harness-allow: ok\n", encoding="utf-8")
-            short = run_py(CHECK_HARNESS, root, ["--only=allow"])
+            short = run_inproc(CHECK_HARNESS, root, ["--only=allow"])
             self.assertEqual(short.returncode, 1)
             self.assertIn("src/server/short.ts:1: harness-allow の理由が不足しています", short.stderr)
 
             (root / "src/server/short.ts").write_text("export const x = 1; // harness-allow\n", encoding="utf-8")
-            empty = run_py(CHECK_HARNESS, root, ["--only=allow"])
+            empty = run_inproc(CHECK_HARNESS, root, ["--only=allow"])
             self.assertEqual(empty.returncode, 1)
             self.assertIn("src/server/short.ts:1: harness-allow の理由が不足しています", empty.stderr)
         finally:
@@ -203,7 +204,7 @@ class TestSddTraceAudit(unittest.TestCase):
     def test_custom_stage_skips_passes_and_fails(self) -> None:
         root = make_workspace({"harness.config.json": json.dumps(base_config({"customChecks": []}))})
         try:
-            skip = run_py(CHECK_HARNESS, root, ["--only=custom"])
+            skip = run_inproc(CHECK_HARNESS, root, ["--only=custom"])
             self.assertEqual(skip.returncode, 0, skip.stderr)
             self.assertIn("[SKIP] custom", skip.stdout)
 
@@ -214,16 +215,67 @@ class TestSddTraceAudit(unittest.TestCase):
                         "customChecks": [
                             {
                                 "name": "fail-check",
-                                "cmd": py_cmd("import sys; print('raw button', file=sys.stderr); sys.exit(1)"),
+                                "cmd": "printf 'raw button\\n' >&2; exit 1",
                             }
                         ]
                     }
                 ),
             )
-            fail = run_py(CHECK_HARNESS, root, ["--only=custom"])
+            fail = run_inproc(CHECK_HARNESS, root, ["--only=custom"])
             self.assertEqual(fail.returncode, 1)
             self.assertIn("customCheck 'fail-check' が失敗しました", fail.stderr)
             self.assertIn("raw button", fail.stderr)
+        finally:
+            cleanup_workspace(root)
+
+    def test_example_code_migrations_custom_check(self) -> None:
+        example_script = REPO_ROOT / "docs" / "examples" / "check_code_migrations.py"
+        root = make_workspace(
+            {
+                "harness.config.json": json.dumps(
+                    base_config(
+                        {
+                            "customChecks": [
+                                {
+                                    "name": "code-migrations",
+                                    "cmd": f"{sys.executable} -B {example_script}",
+                                }
+                            ]
+                        }
+                    )
+                )
+            }
+        )
+        try:
+            skip = run_py(example_script, root)
+            self.assertEqual(skip.returncode, 0, skip.stderr)
+            self.assertIn("[SKIP] code-migrations", skip.stdout)
+
+            mig = root / "alembic/versions/0001_init.py"
+            mig.parent.mkdir(parents=True, exist_ok=True)
+            mig.write_text(
+                "\n".join(
+                    [
+                        "# op.drop_table('ignored_comment')",
+                        "op.add_column('tasks', sa.Column('note', sa.Text()))",
+                        "# harness-allow: 旧カラム参照廃止完了後の削除フェーズ",
+                        "op.drop_column('tasks', 'legacy')",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            ok = run_inproc(CHECK_HARNESS, root, ["--only=custom"])
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            mig.write_text("op.drop_table('users')\n", encoding="utf-8")
+            fail = run_inproc(CHECK_HARNESS, root, ["--only=custom"])
+            self.assertEqual(fail.returncode, 1)
+            self.assertIn("破壊的ORM操作 (テーブル削除)", fail.stderr)
+
+            mig.write_text("op.drop_column('users', 'old')  # harness-allow: ok\n", encoding="utf-8")
+            short_allow = run_inproc(CHECK_HARNESS, root, ["--only=custom"])
+            self.assertEqual(short_allow.returncode, 1)
+            self.assertIn("harness-allow の理由が不足しています", short_allow.stderr)
         finally:
             cleanup_workspace(root)
 

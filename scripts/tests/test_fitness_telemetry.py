@@ -13,9 +13,9 @@ from helpers import (
     base_config,
     cleanup_workspace,
     make_workspace,
-    py_cmd,
     read_metrics,
     run_git,
+    run_inproc,
     run_py,
     write_json,
 )
@@ -25,7 +25,7 @@ class TestFitnessAndTelemetry(unittest.TestCase):
     def test_fitness_all_thresholds_pruning_and_fail_on_warn(self) -> None:
         root = make_workspace({"harness.config.json": json.dumps(base_config())})
         try:
-            skip = run_py(CHECK_HARNESS, root, ["--only=fitness"])
+            skip = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
             self.assertEqual(skip.returncode, 0, skip.stderr)
             self.assertIn("[SKIP] fitness:", skip.stdout)
 
@@ -99,7 +99,7 @@ class TestFitnessAndTelemetry(unittest.TestCase):
                 "maxSkills": 2,
             }
             write_json(root / "harness.config.json", base_config({"fitness": fit_cfg, "telemetry": {"enabled": False}}))
-            warn = run_py(CHECK_HARNESS, root, ["--only=fitness"])
+            warn = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
             self.assertEqual(warn.returncode, 0, warn.stderr)
             for expected in (
                 "[WARN] stage: fitness",
@@ -121,7 +121,7 @@ class TestFitnessAndTelemetry(unittest.TestCase):
                 root / "harness.config.json",
                 base_config({"fitness": {**fit_cfg, "failOnWarn": True}, "telemetry": {"enabled": False}}),
             )
-            fail = run_py(CHECK_HARNESS, root, ["--only=fitness"])
+            fail = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
             self.assertEqual(fail.returncode, 1)
             self.assertIn("[FAIL] stage: fitness", fail.stderr)
         finally:
@@ -171,7 +171,7 @@ class TestFitnessAndTelemetry(unittest.TestCase):
             ]
             metrics_path.write_text("\n".join(json.dumps(m) for m in failing) + "\n", encoding="utf-8")
 
-            warn0 = run_py(CHECK_HARNESS, root, ["--only=fitness"])
+            warn0 = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
             self.assertEqual(warn0.returncode, 0, warn0.stderr)
             self.assertIn("src/app/router.ts (12行)", warn0.stdout)
             self.assertIn("src/server/entry.ts (12行)", warn0.stdout)
@@ -202,7 +202,7 @@ class TestFitnessAndTelemetry(unittest.TestCase):
                     }
                 ),
             )
-            info = run_py(CHECK_HARNESS, root, ["--only=fitness"])
+            info = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
             self.assertEqual(info.returncode, 0, info.stderr)
             self.assertRegex(info.stdout, r"\[INFO\] fitness: 回復確認中.*verify-full:e2e\(1/2\)")
             self.assertIn("check-harness:sdd(1/2)", info.stdout)
@@ -215,7 +215,7 @@ class TestFitnessAndTelemetry(unittest.TestCase):
                 {"tool": "check-harness", "ok": True, "stages": ["sdd"], "failedStages": []},
             ]
             metrics_path.write_text("\n".join(json.dumps(m) for m in cleared) + "\n", encoding="utf-8")
-            done = run_py(CHECK_HARNESS, root, ["--only=fitness"])
+            done = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertNotIn("同一の失敗が繰り返されています", done.stdout)
             self.assertNotIn("回復確認中", done.stdout)
@@ -236,27 +236,15 @@ class TestFitnessAndTelemetry(unittest.TestCase):
                             "verify": {
                                 "fullTriggerPaths": [],
                                 "task": [
-                                    {
-                                        "name": "env-check",
-                                        "cmd": py_cmd(
-                                            "import os, sys; root=os.environ.get('HARNESS_ROOT'); "
-                                            "sys.exit(1) if root else sys.exit(0)"
-                                        ),
-                                    },
-                                    {"name": "harness", "cmd": f"{sys.executable} {CHECK_HARNESS} --only=sdd"},
+                                    {"name": "env-check", "cmd": 'test -z "${HARNESS_ROOT:-}"'},
+                                    {"name": "harness", "cmd": f"{sys.executable} -B {CHECK_HARNESS} --only=sdd"},
                                 ],
                                 "full": [
-                                    {
-                                        "name": "env-check",
-                                        "cmd": py_cmd(
-                                            "import os, sys; root=os.environ.get('HARNESS_ROOT'); "
-                                            "sys.exit(1) if root else sys.exit(0)"
-                                        ),
-                                    },
-                                    {"name": "harness", "cmd": f"{sys.executable} {CHECK_HARNESS} --only=sdd"},
+                                    {"name": "env-check", "cmd": 'test -z "${HARNESS_ROOT:-}"'},
+                                    {"name": "harness", "cmd": f"{sys.executable} -B {CHECK_HARNESS} --only=sdd"},
                                 ],
                             },
-                            "fitness": {"enabled": True, "minTelemetryRuns": 5, "maxDirectFullRate": 0.8},
+                            "fitness": {"enabled": True, "minTelemetryRuns": 2, "maxDirectFullRate": 0.8},
                             "telemetry": {"enabled": True},
                         }
                     )
@@ -274,20 +262,20 @@ class TestFitnessAndTelemetry(unittest.TestCase):
             self.assertEqual(run_git(root, ["add", "-A"]).returncode, 0)
             self.assertEqual(run_git(root, ["commit", "-m", "init"]).returncode, 0)
 
-            for i in range(1, 6):
+            for i in range(1, 3):
                 with (root / "docs/PRODUCT_SPEC.md").open("a", encoding="utf-8") as fh:
                     fh.write(f"- r{i}\n")
-                self.assertEqual(run_py(VERIFY_TASK, root, ["--changed"]).returncode, 0)
+                self.assertEqual(run_inproc(VERIFY_TASK, root, ["--changed"]).returncode, 0)
             esc_entries = [e for e in read_metrics(root) if e["tool"] == "verify-full"]
             self.assertTrue(esc_entries and all(e.get("escalatedFromTask") is True for e in esc_entries))
-            no_warn = run_py(CHECK_HARNESS, root, ["--only=fitness"])
+            no_warn = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
             self.assertNotIn("verify:full の直接実行比率が高くなっています", no_warn.stdout)
 
             (root / ".harness" / "metrics.jsonl").unlink()
-            for _ in range(5):
-                self.assertEqual(run_py(VERIFY_FULL, root).returncode, 0)
-            warn = run_py(CHECK_HARNESS, root, ["--only=fitness"])
-            self.assertIn("verify:full の直接実行比率が高くなっています (100% > 80%, direct=5/5)", warn.stdout)
+            for _ in range(2):
+                self.assertEqual(run_inproc(VERIFY_FULL, root).returncode, 0)
+            warn = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
+            self.assertIn("verify:full の直接実行比率が高くなっています (100% > 80%, direct=2/2)", warn.stdout)
         finally:
             cleanup_workspace(root)
 

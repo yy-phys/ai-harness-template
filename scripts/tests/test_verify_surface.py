@@ -13,9 +13,9 @@ from helpers import (
     base_config,
     cleanup_workspace,
     make_workspace,
-    py_cmd,
     read_metrics,
     run_git,
+    run_inproc,
     run_py,
     write_json,
 )
@@ -42,20 +42,20 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                             "verify": {
                                 "fullTriggerPaths": ["manifest.toml", "db/migrate"],
                                 "task": [
-                                    {"name": "static", "cmd": py_cmd("print('RUN:static')")},
+                                    {"name": "static", "cmd": "printf 'RUN:static\\n'"},
                                     {
                                         "name": "unit",
-                                        "cmd": py_cmd("print('RUN:unit:{slice}')"),
-                                        "cmdWhenNoSlice": py_cmd("print('RUN:unit:default')"),
+                                        "cmd": "printf 'RUN:unit:{slice}\\n'",
+                                        "cmdWhenNoSlice": "printf 'RUN:unit:default\\n'",
                                     },
                                     {
                                         "name": "e2e-slice",
-                                        "cmd": py_cmd("print('RUN:e2e:{slice}')"),
+                                        "cmd": "printf 'RUN:e2e:{slice}\\n'",
                                         "cmdWhenNoSlice": None,
                                         "skipIfE2eExempt": True,
                                     },
                                 ],
-                                "full": [{"name": "full-1", "cmd": py_cmd("print('RUN:full-escalated')")}],
+                                "full": [{"name": "full-1", "cmd": "printf 'RUN:full-escalated\\n'"}],
                             },
                         }
                     )
@@ -85,7 +85,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             # 2. 'author' does NOT falsely trigger auth escalation
             with (root / "src/features/author/api.go").open("a", encoding="utf-8") as fh:
                 fh.write("// tweak\n")
-            author = run_py(VERIFY_TASK, root, ["--changed"])
+            author = run_inproc(VERIFY_TASK, root, ["--changed"])
             self.assertEqual(author.returncode, 0, author.stderr)
             self.assertIn("RUN:unit:author", author.stdout)
             self.assertNotIn("verify:full へ昇格", author.stdout)
@@ -95,7 +95,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             for trigger in ("manifest.toml", "db/migrate/001_init.rb", "migrations/0001_init.sql"):
                 with (root / trigger).open("a", encoding="utf-8") as fh:
                     fh.write("\n")
-                esc = run_py(VERIFY_TASK, root, ["--changed"])
+                esc = run_inproc(VERIFY_TASK, root, ["--changed"])
                 self.assertEqual(esc.returncode, 0, esc.stderr)
                 self.assertIn("verify:full へ昇格", esc.stdout)
                 self.assertIn("RUN:full-escalated", esc.stdout)
@@ -104,7 +104,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             # 4. Pure append to existing test without SPEC change does NOT trigger Oracle Drift
             with (root / "src/features/receipt/receipt_test.go").open("a", encoding="utf-8") as fh:
                 fh.write("// appended test\n")
-            append_res = run_py(VERIFY_TASK, root, ["--review-surface"])
+            append_res = run_inproc(VERIFY_TASK, root, ["--review-surface"])
             self.assertEqual(append_res.returncode, 0, append_res.stderr)
             self.assertIn("仕様未変更の既存テスト変更 (0): なし", append_res.stdout)
             self.assertEqual(run_git(root, ["checkout", "--", "src/features/receipt/receipt_test.go"]).returncode, 0)
@@ -126,7 +126,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                 fh.write("- mention harness-allow: in markdown\n")
 
             summary_file = root / ".step-summary.md"
-            surf = run_py(
+            surf = run_inproc(
                 VERIFY_TASK,
                 root,
                 ["--review-surface", "--github-summary"],
@@ -142,7 +142,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
 
             # 6. Deleting tracked test without SPEC change triggers Oracle Drift
             (root / "src/features/receipt/receipt_test.go").unlink()
-            del_res = run_py(VERIFY_TASK, root, ["--review-surface"])
+            del_res = run_inproc(VERIFY_TASK, root, ["--review-surface"])
             self.assertIn("仕様未変更の既存テスト変更 (1): [要確認] src/features/receipt/receipt_test.go", del_res.stdout)
 
             # 7. Fail-Fast & exitCode telemetry
@@ -151,11 +151,11 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                 base_config(
                     {
                         "verify": {
-                            "task": [{"name": "t-fail", "cmd": py_cmd("import sys; sys.exit(3)")}],
+                            "task": [{"name": "t-fail", "cmd": "exit 3"}],
                             "full": [
-                                {"name": "first", "cmd": py_cmd("print('step-1')")},
-                                {"name": "second", "cmd": py_cmd("import sys; sys.exit(2)")},
-                                {"name": "third", "cmd": py_cmd("print('step-3-no')")},
+                                {"name": "first", "cmd": "printf 'step-1\\n'"},
+                                {"name": "second", "cmd": "exit 2"},
+                                {"name": "third", "cmd": "printf 'step-3-no\\n'"},
                             ],
                         }
                     }
@@ -165,7 +165,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             self.assertEqual(full_fail.returncode, 1)
             self.assertIn("step-1", full_fail.stdout)
             self.assertNotIn("step-3-no", full_fail.stdout)
-            self.assertEqual(run_py(VERIFY_TASK, root, ["tasks"]).returncode, 1)
+            self.assertEqual(run_inproc(VERIFY_TASK, root, ["tasks"]).returncode, 1)
             metrics = read_metrics(root)
             self.assertEqual([e for e in metrics if e["tool"] == "verify-full" and not e["ok"]][-1]["exitCode"], 2)
             self.assertEqual([e for e in metrics if e["tool"] == "verify-task" and not e["ok"]][-1]["exitCode"], 3)
@@ -201,17 +201,17 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                                 "task": [
                                     {
                                         "name": "unit",
-                                        "cmd": py_cmd("print('RUN:unit:{slice}')"),
-                                        "cmdWhenNoSlice": py_cmd("print('RUN:unit:all')"),
+                                        "cmd": "printf 'RUN:unit:{slice}\\n'",
+                                        "cmdWhenNoSlice": "printf 'RUN:unit:all\\n'",
                                     },
                                     {
                                         "name": "e2e-slice",
-                                        "cmd": py_cmd("print('RUN:e2e:{slice}')"),
+                                        "cmd": "printf 'RUN:e2e:{slice}\\n'",
                                         "cmdWhenNoSlice": None,
                                         "skipIfE2eExempt": True,
                                     },
                                 ],
-                                "full": [{"name": "full", "cmd": py_cmd("print('RUN:full')")}],
+                                "full": [{"name": "full", "cmd": "printf 'RUN:full\\n'"}],
                             },
                         }
                     )
@@ -231,7 +231,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             }
         )
         try:
-            self.assertEqual(run_py(CHECK_HARNESS, root, ["--only=sdd,trace"]).returncode, 0)
+            self.assertEqual(run_inproc(CHECK_HARNESS, root, ["--only=sdd,trace"]).returncode, 0)
 
             self.assertEqual(run_git(root, ["init", "-b", "main"]).returncode, 0)
             for i in range(1, 4):
@@ -244,12 +244,12 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
 
             # --dry-run and --review-surface skip telemetry
             before_metrics = read_metrics(root)
-            self.assertEqual(run_py(VERIFY_TASK, root, ["--dry-run"]).returncode, 0)
-            self.assertEqual(run_py(VERIFY_TASK, root, ["--review-surface"]).returncode, 0)
+            self.assertEqual(run_inproc(VERIFY_TASK, root, ["--dry-run"]).returncode, 0)
+            self.assertEqual(run_inproc(VERIFY_TASK, root, ["--review-surface"]).returncode, 0)
             self.assertEqual(read_metrics(root), before_metrics)
 
             # relDir entry in e2eExemptSlices skips e2e-slice when invoking verify_task by slice name
-            exempt_audit = run_py(VERIFY_TASK, root, ["audit"])
+            exempt_audit = run_inproc(VERIFY_TASK, root, ["audit"])
             self.assertEqual(exempt_audit.returncode, 0, exempt_audit.stderr)
             self.assertIn("RUN:unit:audit", exempt_audit.stdout)
             self.assertIn("[SKIP] e2e-slice (sdd.e2eExemptSlices)", exempt_audit.stdout)
@@ -260,24 +260,24 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                 fh.write("// edit\n")
             with (root / ".agents/skills/custom-flow/SKILL.md").open("a", encoding="utf-8") as fh:
                 fh.write("\n# updated\n")
-            vt = run_py(VERIFY_TASK, root, ["--changed"])
+            vt = run_inproc(VERIFY_TASK, root, ["--changed"])
             self.assertEqual(vt.returncode, 0, vt.stderr)
             self.assertIn("認可・設定・ガード (1): .agents/skills/custom-flow/SKILL.md", vt.stdout)
             self.assertIn("RUN:unit:tasks", vt.stdout)
             self.assertNotIn("verify:full へ昇格", vt.stdout)
 
             # allow & fitness include slicePathPatterns
-            allow = run_py(CHECK_HARNESS, root, ["--only=allow"])
+            allow = run_inproc(CHECK_HARNESS, root, ["--only=allow"])
             self.assertEqual(allow.returncode, 0, allow.stderr)
             self.assertIn("static/js/tasks.js:1 - legacy canvas helper", allow.stdout)
 
-            fit = run_py(CHECK_HARNESS, root, ["--only=fitness"])
+            fit = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
             self.assertEqual(fit.returncode, 0, fit.stderr)
             self.assertIn("templates/features/tasks.html", fit.stdout)
             self.assertIn("ホットスポット", fit.stdout)
 
             # Verify maxEntries=3 trimming
-            self.assertEqual(run_py(VERIFY_FULL, root).returncode, 0)
+            self.assertEqual(run_inproc(VERIFY_FULL, root).returncode, 0)
             trimmed = read_metrics(root)
             self.assertEqual(len(trimmed), 3)
             self.assertEqual([e["tool"] for e in trimmed], ["check-harness", "check-harness", "verify-full"])

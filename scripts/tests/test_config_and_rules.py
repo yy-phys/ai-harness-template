@@ -19,6 +19,7 @@ from helpers import (
     cleanup_workspace,
     make_workspace,
     run_git,
+    run_inproc,
     run_py,
     write_json,
 )
@@ -63,7 +64,7 @@ class TestConfigAndRules(unittest.TestCase):
         cfg["unknownTopKey"] = True
         root = make_workspace({"harness.config.json": json.dumps(cfg)})
         try:
-            res = run_py(CHECK_HARNESS, root, ["--only=sdd"])
+            res = run_inproc(CHECK_HARNESS, root, ["--only=sdd"])
             self.assertEqual(res.returncode, 1)
             for pattern in (
                 r"未知のキー 'unknownTopKey'",
@@ -83,7 +84,7 @@ class TestConfigAndRules(unittest.TestCase):
                 self.assertRegex(res.stderr, pattern)
 
             write_json(root / "harness.config.json", base_config({"fitness": False, "telemetry": False}))
-            short = run_py(CHECK_HARNESS, root, ["--only=fitness"])
+            short = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
             self.assertEqual(short.returncode, 0, short.stderr)
             self.assertIn("[SKIP] fitness:", short.stdout)
             self.assertFalse((root / ".harness" / "metrics.jsonl").exists())
@@ -113,48 +114,48 @@ class TestConfigAndRules(unittest.TestCase):
 
             (root / ".ai-rules/10-project-config.md").write_text("# Config\n- Stack\n", encoding="utf-8")
             (root / "BOOTSTRAP.md").unlink()
-            self.assertEqual(run_py(SYNC_AI_RULES, root).returncode, 0)
-            self.assertEqual(run_py(SYNC_AI_RULES, root, ["--check"]).returncode, 0)
+            self.assertEqual(run_inproc(SYNC_AI_RULES, root).returncode, 0)
+            self.assertEqual(run_inproc(SYNC_AI_RULES, root, ["--check"]).returncode, 0)
 
             agents_lf = (root / "AGENTS.md").read_bytes().decode("utf-8")
             (root / "AGENTS.md").write_bytes(agents_lf.replace("\n", "\r\n").encode("utf-8"))
-            crlf = run_py(SYNC_AI_RULES, root, ["--check"])
+            crlf = run_inproc(SYNC_AI_RULES, root, ["--check"])
             self.assertEqual(crlf.returncode, 1)
             self.assertIn("CRLF line endings (LF required)", crlf.stderr)
-            self.assertEqual(run_py(SYNC_AI_RULES, root).returncode, 0)
+            self.assertEqual(run_inproc(SYNC_AI_RULES, root).returncode, 0)
 
             # web-ui requires DESIGN.md
             (root / "DESIGN.md").unlink()
-            missing_ui = run_py(SYNC_AI_RULES, root, ["--check"])
+            missing_ui = run_inproc(SYNC_AI_RULES, root, ["--check"])
             self.assertEqual(missing_ui.returncode, 1)
             self.assertIn("Missing required file: DESIGN.md", missing_ui.stderr)
 
             # backend-api / cli-tool allow omitting DESIGN.md
             for non_ui in ("backend-api", "cli-tool"):
                 write_json(root / "harness.config.json", base_config({"profile": non_ui}))
-                ok_non_ui = run_py(SYNC_AI_RULES, root, ["--check"])
+                ok_non_ui = run_inproc(SYNC_AI_RULES, root, ["--check"])
                 self.assertEqual(ok_non_ui.returncode, 0, ok_non_ui.stderr)
 
             # multi-profile array: web-ui included requires DESIGN.md; non-UI only allows omitting
             write_json(root / "harness.config.json", base_config({"profile": ["web-ui", "backend-api"]}))
-            missing_multi_ui = run_py(SYNC_AI_RULES, root, ["--check"])
+            missing_multi_ui = run_inproc(SYNC_AI_RULES, root, ["--check"])
             self.assertEqual(missing_multi_ui.returncode, 1)
             self.assertIn("Missing required file: DESIGN.md", missing_multi_ui.stderr)
 
             write_json(root / "harness.config.json", base_config({"profile": ["backend-api", "cli-tool"]}))
-            ok_multi_non_ui = run_py(SYNC_AI_RULES, root, ["--check"])
+            ok_multi_non_ui = run_inproc(SYNC_AI_RULES, root, ["--check"])
             self.assertEqual(ok_multi_non_ui.returncode, 0, ok_multi_non_ui.stderr)
 
             # But if DESIGN.md still exists with init marker in non-UI profile, reject it
             (root / "DESIGN.md").write_text("<!-- INIT_REQUIRED -->\n# {{TONE}}\n", encoding="utf-8")
-            stale_design = run_py(SYNC_AI_RULES, root, ["--check"])
+            stale_design = run_inproc(SYNC_AI_RULES, root, ["--check"])
             self.assertEqual(stale_design.returncode, 1)
             self.assertIn("DESIGN.md still contains an init marker", stale_design.stderr)
 
             (root / "DESIGN.md").unlink()
             over = "\n".join(["# Notes", *(f"- item {i}" for i in range(1, 51))]) + "\n"
             (root / ".ai-rules/20-project-mutable.md").write_text(over, encoding="utf-8")
-            over_res = run_py(SYNC_AI_RULES, root, ["--check"])
+            over_res = run_inproc(SYNC_AI_RULES, root, ["--check"])
             self.assertEqual(over_res.returncode, 1)
             self.assertIn("exceeds 50 lines", over_res.stderr)
         finally:
@@ -245,6 +246,22 @@ class TestConfigAndRules(unittest.TestCase):
             self.assertIn("scripts/harness/protected_paths.py", self_tamper.stderr)
             self.assertEqual(run_git(root, ["reset", "--hard", "HEAD"]).returncode, 0)
 
+            # Partial stage validates staged snapshot (not unstaged/untracked working tree)
+            sl = root / "src/features/tasks"
+            sl.mkdir(parents=True)
+            for name, txt in (("SPEC.md", "# t\n"), ("index.ts", "export const a=1;\n"), ("tasks.test.ts", "// u\n")):
+                (sl / name).write_text(txt, encoding="utf-8")
+            (sl / "tasks.e2e.ts").write_text("// e2e\n", encoding="utf-8")
+            self.assertEqual(run_git(root, ["add", "src/features/tasks/SPEC.md", "src/features/tasks/index.ts", "src/features/tasks/tasks.test.ts"]).returncode, 0)
+            partial_fail = run_git(root, ["commit", "-m", "feat: partial"])
+            self.assertEqual(partial_fail.returncode, 1)
+            self.assertIn("外部境界E2Eテストがありません", partial_fail.stderr)
+            (sl / "wip.ts").write_text("export const w=1; // harness-allow: ok\n", encoding="utf-8")
+            self.assertEqual(run_git(root, ["add", "src/features/tasks/tasks.e2e.ts"]).returncode, 0)
+            partial_ok = run_git(root, ["commit", "-m", "feat: tasks"])
+            self.assertEqual(partial_ok.returncode, 0, partial_ok.stderr)
+            self.assertTrue((sl / "wip.ts").exists())
+
             # ALLOW_IMMUTABLE_EDIT=1 still runs check_harness (unsynced AGENTS.md rejected)
             (root / ".ai-rules/00-core-immutable.md").write_text("# Core\n- intentional\n", encoding="utf-8")
             self.assertEqual(run_git(root, ["add", ".ai-rules/00-core-immutable.md"]).returncode, 0)
@@ -260,6 +277,10 @@ class TestConfigAndRules(unittest.TestCase):
         self.assertTrue(isinstance(raw_cfg.get("verify", {}).get("full"), list) and raw_cfg["verify"]["full"])
         e2e_slice = next(s for s in raw_cfg["verify"]["task"] if isinstance(s, dict) and s.get("name") == "e2e-slice")
         self.assertTrue(e2e_slice.get("skipIfE2eExempt"))
+        self.assertTrue(any(isinstance(s, dict) and s.get("name") == "security" for s in raw_cfg["verify"]["full"]))
+        example_mig = REPO_ROOT / "docs" / "examples" / "check_code_migrations.py"
+        self.assertTrue(example_mig.exists())
+        self.assertLess(len(example_mig.read_text(encoding="utf-8").splitlines()), 400)
         bootstrap_exists = (REPO_ROOT / "BOOTSTRAP.md").exists()
         self.assertEqual(bool(raw_cfg.get("_initRequired")), bootstrap_exists)
 
