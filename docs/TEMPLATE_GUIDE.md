@@ -11,14 +11,14 @@
 - **AI 実装前提の機能単位分割と型付きデータ／純粋関数の分離:** 継承や隠れた可変状態を抱えるクラス・無型マップの引き回しを避け、言語ネイティブの静的型検査を品質の第一選択にします。振る舞いを持たない型付きデータ・純粋関数・薄い I/O 層へ分け、外部境界でのみスキーマ検証して厳格な型へ変換します（内部は型を信頼）。
 - **制約の追加・強化は自律実行可、削除・緩和は人間承認必須:** 日常のスライス開発、非破壊リファクタリング、および**制約強化方向**のハーネス育成（Linter・`scripts/project-checks/*`・Project/Temporary Skill の追加改善）は事前停止なしで自律完遂します。人間の事前承認ゲートは Core Rules 変更・既存ガードの削除/緩和・テスト弱体化・不可逆操作に絞ります。
 - **客観的検証（テスト・ハーネス・実出力による判定）と生データ起点:** 実装者の自己採点に頼らず、テスト/E2E/ハーネス結果・生スクリーンショット・実HTTP/CLI出力・`.harness/metrics.jsonl` という一次情報を根拠にします。規定の起動基準を満たす変更時は `.agents/skills/independent-evaluate/SKILL.md` で実装文脈を切り離した独立評価を行います。
-- **完全 Node.js 非依存（Python 3.9+ 標準ライブラリのみ・POSIX 前提）:** コアハーネスは Linux / macOS / WSL 標準の `python3` のみで動作し、AI サンドボックスや非 JS スタックでも摩擦なく実行・自己テストできます。`web-ui` の実ブラウザ E2E も **Python Playwright（`pytest-playwright` + `axe-playwright-python`）** を標準推奨し、`modern-web-guidance` はエージェント環境側のプラグイン／Skill として**完全オプトイン**（CLI 監査も任意）としています。
+- **ゼロ依存の汎用ハーネス（Python 3.9+ 標準ライブラリのみ・POSIX 前提）:** コアハーネスは Linux / macOS / WSL 標準の `python3` のみで動作し、対象プロジェクトの技術スタックに依存せず実行・自己テストできます。アプリ本体の言語・フレームワーク・スタイリング手法はハーネスの実装言語に制約されず要件起点で中立に選定します。`web-ui` の実ブラウザ E2E は **Python Playwright（`pytest-playwright` + `axe-playwright-python`）** を標準推奨とします（採用スタックに応じて他ツールへ差替可）。
 - **責務単位のモジュール分割（`scripts/harness/`）:** CLI 入口・共通処理・設定検証・各ステージ・Review Surface を高凝集・疎結合な単位へ整理し、プロジェクトに応じて必要なステージや機能を取捨選択しやすくしています。
 - **ハーネスの代謝（機械化昇格＋不要ルールの定期削除）:** 再発する失敗は機械チェック（負の回帰テスト付き）へ昇格させ、モデル進化や構成変更で役目を終えたメモ・Temporary Skill・不要例外は `.agents/skills/harness-evolution/SKILL.md` で削除し続けます。
 - **4つの設計軸:**
   1. **薄い汎用ハーネス＋Fail-Closed 設定検証:** 未知キー・型ミス・不正 `profile`・`{slice}` 欠落パターンを即時ブロックし、対象 0 件のステージは必ず `[SKIP]` とします。
   2. **Review Surface 自動分離と多言語 `trace`:** 仕様・公開契約/DB・認可/設定/Skills（`harness-allow`）・仕様変更なき既存テストの期待値弱体化・削除（純粋追記は除外）を自動分離します。`trace.enabled: true` で `SPEC.md` の `AC-01`... とテストの双方向網羅を機械保証します。
   3. **コードと同居し常に最新化する機能仕様（`SPEC.md`）:** `docs/PRODUCT_SPEC.md` には目的・データ不変条件・横断業務ルールのみ記載し、画面/コマンド/スライス一覧の二重管理を排除します。
-  4. **並列開発で衝突しないスライス構造:** 日常変更は対象スライス配下（または `boundary.slicePathPatterns`）で完結させます。
+  4. **変更の影響範囲を局所化するスライス構造:** 日常変更は対象スライス配下（または `boundary.slicePathPatterns`）で完結させます。
 - **動作前提:** **POSIX 環境（Linux / macOS / WSL）＋ Python 3.9+（標準ライブラリのみ）**
 
 ---
@@ -70,7 +70,7 @@
 
 ## 4. 検証ランナーと `harness.config.json` サンプル
 
-日常タスクの完了検証は **`python3 scripts/verify_task.py --changed`** を標準の唯一の入口とします（共有領域・認証・DB・設定変更時は自動で `verify:full` へ昇格）。Askama / Rails / Django 等のスライス外に分散配置されたファイルは `boundary.slicePathPatterns` でスライスへ紐づけられます。
+日常タスクの完了検証は **`python3 scripts/verify_task.py --changed`** を標準の唯一の入口とします（共有領域・認証・DB・設定変更時は自動で `verify:full` へ昇格）。スライス外に分散配置されたテンプレートや静的ファイル等は `boundary.slicePathPatterns` でスライスへ紐づけられます。
 
 ```bash
 python3 scripts/verify_task.py --changed
@@ -80,100 +80,61 @@ python3 scripts/verify_task.py <slice>
 python3 scripts/verify_full.py
 ```
 
-#### 例1：`web-ui`（Rust + Axum + Askama + Python Playwright）
+#### 設定構造の例（言語非依存）
 ```json
 {
   "profile": "web-ui",
   "boundary": {
-    "sliceDir": "src/features",
-    "slicePathPatterns": ["templates/features/{slice}.*", "static/js/{slice}.*"],
-    "publicApiFiles": ["mod.rs"],
-    "sharedDir": "src/shared",
-    "sharedUiDir": "templates/ui",
-    "sharedDomainDir": "crates/domain",
-    "appDir": "src/app"
+    "sliceDir": "<slices-dir>",
+    "slicePathPatterns": ["<optional-pattern-with-{slice}>"],
+    "publicApiFiles": ["<public-api-filename>"],
+    "sharedDir": "<shared-dir>",
+    "sharedUiDir": "<shared-ui-dir-or-null>",
+    "sharedDomainDir": "<shared-domain-dir-or-null>",
+    "appDir": "<app-entry-dir-or-null>"
   },
   "sdd": {
     "productSpecPath": "docs/PRODUCT_SPEC.md",
     "specFileName": "SPEC.md",
     "maxSpecLines": 50,
-    "unitTestRegex": "_test\\.rs$",
-    "e2eTestDir": "tests/e2e",
-    "e2eTestRegex": "_e2e_test\\.py$",
+    "unitTestRegex": "<unit-test-regex>",
+    "e2eTestDir": "<optional-separated-e2e-dir>",
+    "e2eTestRegex": "<e2e-test-regex>",
     "requireUnitTest": true,
     "requireE2eTest": true,
     "e2eExemptSlices": []
   },
   "customChecks": [
-    { "name": "ui-guard", "cmd": "python3 scripts/project-checks/check_ui_guard.py" }
+    { "name": "<check-name>", "cmd": "python3 scripts/project-checks/<check-script>.py" }
   ],
   "fitness": { "enabled": true },
   "telemetry": { "enabled": true },
   "verify": {
-    "fullTriggerPaths": ["Cargo.toml", "Cargo.lock", "pyproject.toml", "templates/ui"],
+    "fullTriggerPaths": ["<manifest-file>", "<lockfile>", "<shared-config-dir>"],
     "task": [
       { "name": "harness", "cmd": "python3 scripts/check_harness.py" },
-      { "name": "static", "cmd": "cargo fmt --check && cargo clippy --all-targets -- -D warnings" },
-      { "name": "unit", "cmd": "cargo test {slice}", "cmdWhenNoSlice": "cargo test" },
-      { "name": "e2e-slice", "cmd": "pytest tests/e2e/{slice}", "cmdWhenNoSlice": null, "skipIfE2eExempt": true },
-      { "name": "e2e-smoke", "cmd": "pytest tests/e2e/test_smoke_e2e.py" }
+      { "name": "static", "cmd": "<static-check-cmd>" },
+      { "name": "unit", "cmd": "<unit-test-cmd-for-{slice}>", "cmdWhenNoSlice": "<full-unit-test-cmd>" },
+      { "name": "e2e-slice", "cmd": "<e2e-cmd-for-{slice}>", "cmdWhenNoSlice": null, "skipIfE2eExempt": true },
+      { "name": "e2e-smoke", "cmd": "<smoke-e2e-cmd>" }
     ],
     "full": [
       { "name": "harness", "cmd": "python3 scripts/check_harness.py" },
-      { "name": "static", "cmd": "cargo fmt --check && cargo clippy --all-targets -- -D warnings" },
-      { "name": "security", "cmd": "cargo audit" },
-      { "name": "unit", "cmd": "cargo test" },
-      { "name": "e2e", "cmd": "pytest tests/e2e" }
+      { "name": "static", "cmd": "<static-check-cmd>" },
+      {
+        "name": "security",
+        "cmd": "<dependency-audit-cmd>",
+        "optionalInLocal": true,
+        "probeCmd": "<optional-non-mutating-availability-check>"
+      },
+      { "name": "unit", "cmd": "<full-unit-test-cmd>" },
+      { "name": "e2e", "cmd": "<full-e2e-cmd>" }
     ]
   }
 }
 ```
 
-#### 例2：`cli-tool`（Go / 実プロセス実行 E2E）
-```json
-{
-  "profile": "cli-tool",
-  "boundary": {
-    "sliceDir": "internal/commands",
-    "publicApiFiles": ["command.go"],
-    "sharedDir": "internal/shared",
-    "sharedUiDir": null,
-    "sharedDomainDir": "internal/domain",
-    "appDir": "cmd"
-  },
-  "sdd": {
-    "productSpecPath": "docs/PRODUCT_SPEC.md",
-    "specFileName": "SPEC.md",
-    "maxSpecLines": 50,
-    "unitTestRegex": "_test\\.go$",
-    "e2eTestRegex": "_e2e_test\\.go$",
-    "requireUnitTest": true,
-    "requireE2eTest": true,
-    "e2eExemptSlices": []
-  },
-  "customChecks": [],
-  "fitness": { "enabled": true },
-  "telemetry": { "enabled": true },
-  "verify": {
-    "fullTriggerPaths": ["go.mod", "go.sum"],
-    "task": [
-      { "name": "harness", "cmd": "python3 scripts/check_harness.py" },
-      { "name": "static", "cmd": "go vet ./..." },
-      { "name": "unit", "cmd": "go test ./internal/commands/{slice}/...", "cmdWhenNoSlice": "go test ./..." },
-      { "name": "e2e-smoke", "cmd": "go test ./tests/smoke/..." }
-    ],
-    "full": [
-      { "name": "harness", "cmd": "python3 scripts/check_harness.py" },
-      { "name": "static", "cmd": "go vet ./..." },
-      { "name": "security", "cmd": "govulncheck ./..." },
-      { "name": "unit", "cmd": "go test ./..." },
-      { "name": "e2e", "cmd": "go test -tags=e2e ./..." }
-    ]
-  }
-}
-```
-
-> `security` スロットが不要な構成では `null` を設定すると自動で `[SKIP]` されます。ローカル環境で未導入だが CI では必須にしたい監査ツールには、`null` ではなく `"optionalInLocal": true`（未導入時のみローカル `[SKIP]`）または `"ciOnly": true`（CI 環境のみ実行）を指定できます。ラッパーコマンド経由で先頭バイナリの有無だけでは判定できない場合は、`"optionalInLocal": true` に副作用のない確認コマンド `"probeCmd"`（終了コード `0` のとき実行、非 `0` 時はローカル `[SKIP]`）を任意で併用できます。SQL ではなくコード系 ORM マイグレーション（Alembic / Django / Rails / Prisma / TypeORM 等）を採用する場合は、`docs/examples/check_code_migrations.py` を `scripts/project-checks/` へコピーして `customChecks` へ登録できます（最小の単体テスト併設を推奨）。
+> `profile` は単一文字列（`"web-ui"` / `"backend-api"` / `"cli-tool"`）または複合構成時の非空配列（例: `["web-ui", "backend-api"]`）を指定できます。`security` スロットが不要な構成では `null` を設定すると自動で `[SKIP]` されます。ローカル環境で未導入だが CI では必須にしたい監査ツールには、`null` ではなく `"optionalInLocal": true`（未導入時のみローカル `[SKIP]`）または `"ciOnly": true`（CI 環境のみ実行）を指定できます。ラッパーコマンド経由で先頭バイナリの有無だけでは判定できない場合は、`"optionalInLocal": true` に副作用のない確認コマンド `"probeCmd"`（終了コード `0` のとき実行、非 `0` 時はローカル `[SKIP]`）を任意で併用できます。SQL ではなくコード系 ORM マイグレーションを採用する場合は、`docs/examples/check_code_migrations.py` を `scripts/project-checks/` へコピーして `customChecks` へ登録できます（最小の単体テスト併設を推奨）。
 
 ---
 
@@ -186,7 +147,7 @@ python3 scripts/verify_full.py
 | テーブル増／他スライス所有テーブル直更新 | Write 所有権を言語ネイティブ可視性または `scripts/project-checks/*` で機械検知 |
 | `sharedDomainDir` 肥大・競合頻発 | 中核ドメイン単位にサブ分割し、単一更新入口と所有権を分離 |
 | 1操作が 3 スライス以上を跨ぎ始めた | オーケストレーションスライスまたは非同期イベント（Outbox 等）へ分離 |
-| スライス 10 超・モノレポ化／検証遅延 | `boundary.sliceDirs` 拡張・テストDB分離・並列化・CI シャーディング・`fitness.failOnWarn: true` 段階検討 |
+| スライス 10 超・モノレポ化／検証遅延 | `boundary.sliceDirs` 拡張・ビルド分離・テストDB分離・差分実行・キャッシュ活用（環境余裕時のみ並列化・CI シャーディング）・`fitness.failOnWarn: true` 段階検討 |
 | 業務ルール複雑化・仕様乖離リスク増 | 双方向 ID トレース有効化（`trace.enabled: true`） |
 
 ---

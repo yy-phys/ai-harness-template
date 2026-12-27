@@ -20,7 +20,7 @@
 
 ## Web標準・UIガードレール（`web-ui` のみ。`backend-api` / `cli-tool` は `該当なし`）
 - **対象ブラウザ対応基準（Web Platform Baseline 目標範囲）:** {{BASELINE_TARGET}}
-- **Web標準ガイド・監査ポリシー（任意オプトイン: Antigravity / Claude Code 等でプラグイン・Skill として導入。CLI 監査は任意、`不要時は 該当なし`）:** {{WEB_STANDARDS_TOOLING_AND_AUDIT}}
+- **Web標準ガイド参照ポリシー（任意: 利用可能な環境でプラグイン／Skill として参照。`不要時は 該当なし`）:** {{WEB_STANDARDS_TOOLING_AND_AUDIT}}
 - **UIガードレール（可視コントロールの生HTML禁止・トークン強制）:** {{UI_GUARDRAIL_LINTER_RULES}}
 - **外部アセット / CDN ポリシー（例: 外部CDN禁止・ローカル同梱のみ / 許可ドメイン限定）:** {{EXTERNAL_ASSET_CDN_POLICY}}
 
@@ -28,7 +28,7 @@
 - **テスト・E2Eツールと配置先（`web-ui` 標準推奨: Python Playwright `pytest-playwright` + `axe-playwright-python`）:** {{TEST_AND_E2E_TOOLS_AND_PATHS}}
 - **E2E共通ヘルパー／監視方針:** {{E2E_COMMON_HELPER_PATH_AND_POLICY}}
 - **E2E除外スライス（純粋ドメイン/内部専用のみ）:** {{E2E_EXEMPT_SLICES_OR_NONE}}
-- **テスト環境分離・デバッグ（テスト用DB・サーバ自動起動・トレース・並列化方針）:** {{E2E_ENV_ISOLATION_AND_TRACE_POLICY}}
+- **テスト環境分離・デバッグ（テスト用DB・サーバ自動起動・トレース・実行分離方針）:** {{E2E_ENV_ISOLATION_AND_TRACE_POLICY}}
 
 ## 検証コマンド（Python 3 標準ライブラリのみ・単一プロセス直列ランナー）
 - 各ステップの実コマンドは `harness.config.json` の `verify` を唯一の真実とする（確認は `--dry-run`、変更面分類は `--review-surface`）。

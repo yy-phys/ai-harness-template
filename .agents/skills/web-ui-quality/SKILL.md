@@ -12,10 +12,10 @@ description: harness.config.json の profile に "web-ui" を含むプロジェ�
 ## デザイン規範（`DESIGN.md`）と UI ガードレール
 - **初回策定:** `DESIGN.md`（7セクション）は、特段の指定がなければ `https://github.com/voltagent/awesome-design-md` からアプリの性格に合う具体的なリファレンス候補（1〜2案）を提案して合意し、ブランド模倣を避けつつ構造・余白リズム・階層・Do/Don't の具体度をベースに自アプリ向けの色・文言へ調整して作成する（オフライン環境のみ同等具体度と具体的な禁止パターン〔`Don't`〕で直接作成）。
 - **共有 UI とトークン強制:** 基礎コントロール（非表示のフォーム項目 `<input type="hidden">` 等を除く）・デザイントークン・共通レイアウトのみ共有 UI へ集約する。Linter または `scripts/project-checks/*`（負の回帰テスト併設）で、共有 UI コンポーネントがある基礎コントロール（ボタン・入力欄・モーダル等）の生 HTML 直書きと、デザイントークンを介さない直接の色指定（`#hex` / `rgb()` 等）を禁止する。1機能固有の複合 UI は対象スライス内へ置く。
-- **Web 標準ファースト（任意）:** `modern-web-guidance` は Antigravity / Claude Code 等のプラグインや Skill として任意導入できる（CLI 監査も任意）。利用可能時は UI 実装・改修前に参照し、対象ブラウザ対応基準（Web Platform Baseline の目標範囲）内でネイティブ HTML/CSS（`<dialog>`・Popover・フォーム等）を優先する。
+- **Web 標準の活用（任意）:** `modern-web-guidance` は利用可能な環境でプラグイン／Skill として任意に参照できる。参照可能時は UI 実装・改修前に確認し、採用するフロントエンド FW や CSS 手法とは独立に、独自 JS 再実装よりも対象ブラウザ対応基準（Web Platform Baseline の目標範囲）内の Web 標準 HTML/CSS プリミティブ（`<dialog>`・Popover・フォーム等）を優先する。
 
-## 実ブラウザ E2E の下限（Node.js 不要構成を標準推奨）
-- **標準推奨:** **Python Playwright（`pytest` + `pytest-playwright` + `axe-playwright-python`）**（ブラウザドライバ同梱で Node.js / `package.json` 不要。採用スタックに応じて `harness.config.json` で他ツールへ差替可）。
+## 実ブラウザ E2E の下限
+- **標準推奨:** **Python Playwright（`pytest` + `pytest-playwright` + `axe-playwright-python`）**（E2E 実行ツールの標準推奨であり、アプリ本体の言語・フレームワーク選定は制約しない。採用スタックに応じて `harness.config.json` で他ツールへ差替可）。
 - **必須検証項目:**
   1. 主要導線・永続化・ネイティブ HTML/CSS UI を **Desktop / Mobile 2ビューポート** で実ブラウザ検証する。
   2. 可視の主要コントロールを `force=True` や `first()` のような決め打ち回避、固定時間待機（`wait_for_timeout` 等）を使わず、アクセシビリティ基準ロケータ（`get_by_role` / `get_by_label` 等）で一意に操作する。

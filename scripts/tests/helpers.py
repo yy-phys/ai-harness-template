@@ -116,11 +116,6 @@ def run_git(
     )
 
 
-def py_cmd(code: str) -> str:
-    escaped = code.replace('"', '\\"')
-    return f'{sys.executable} -c "{escaped}"'
-
-
 def base_config(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     ov = overrides or {}
     boundary = {

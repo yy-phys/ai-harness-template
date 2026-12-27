@@ -207,7 +207,7 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
         findings.append(
             {
                 "msg": f"スライス数が閾値を超えています ({len(slices)} > {max_slices:g})",
-                "fix": ".agents/skills/architecture-evolution/SKILL.md を参照し、テストDB分離・並列化・trace.enabled: true の導入を検討してください",
+                "fix": ".agents/skills/architecture-evolution/SKILL.md を参照し、テストDB分離・差分実行の整理・trace.enabled: true の導入を検討してください",
             }
         )
 
@@ -283,7 +283,7 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
             "verify:task",
             max_verify_task_sec,
             min_tel_runs,
-            ".agents/skills/architecture-evolution/SKILL.md を参照し、ビルド分離・テストDB分離・並列化を検討してください",
+            ".agents/skills/architecture-evolution/SKILL.md を参照し、ビルド分離・テストDB分離・差分テスト高速化・キャッシュ活用（環境余裕時のみ並列化）を検討してください",
         )
         if lat_task:
             findings.append(lat_task)
@@ -293,7 +293,7 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
             "verify:full",
             max_verify_full_sec,
             min_tel_runs,
-            ".agents/skills/architecture-evolution/SKILL.md を参照し、並列化や CI シャーディングを検討してください",
+            ".agents/skills/architecture-evolution/SKILL.md を参照し、ビルド分離・キャッシュ活用・CI シャーディング（環境余裕時のみ並列化）を検討してください",
         )
         if lat_full:
             findings.append(lat_full)

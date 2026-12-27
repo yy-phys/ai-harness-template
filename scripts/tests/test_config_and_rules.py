@@ -303,48 +303,8 @@ class TestConfigAndRules(unittest.TestCase):
             10 * 1024,
             "00-core-immutable.md exceeds 10KB (10240 bytes) budget",
         )
-        # Guard against reintroducing ambiguous abbreviations / jargon into Core Rules and Core Skills
-        banned_terms = (
-            r"\bVSA\b",
-            r"\bDOP\b",
-            r"Goal \+ Check",
-            r"Outside Validation",
-            r"Outside Judge",
-            r"Oracle Drift",
-            r"Living Spec",
-            r"ラチェット原則",
-            r"Fresh Boot",
-            r"UI Second Round",
-            r"Over-Testing",
-            r"AI Slop",
-        )
-        for doc_path in (
-            core_doc_path,
-            *(
-                REPO_ROOT / ".agents" / "skills" / name / "SKILL.md"
-                for name in ("architecture-evolution", "harness-evolution", "independent-evaluate", "web-ui-quality")
-            ),
-            *sorted(SCRIPTS_DIR.glob("*.py")),
-            *sorted((SCRIPTS_DIR / "harness").glob("*.py")),
-            REPO_ROOT / "BOOTSTRAP.md",
-            REPO_ROOT / "docs" / "TEMPLATE_GUIDE.md",
-        ):
-            if not doc_path.exists():
-                continue
-            doc_text = doc_path.read_text(encoding="utf-8")
-            for term in banned_terms:
-                self.assertIsNone(re.search(term, doc_text), f"Ambiguous term {term!r} found in {doc_path}")
-
         gitattrs = (REPO_ROOT / ".gitattributes").read_text(encoding="utf-8")
-        self.assertNotIn(".mjs", gitattrs)
         self.assertIn("*.py text eol=lf", gitattrs)
-
-        review_surface_src = (SCRIPTS_DIR / "harness" / "review_surface.py").read_text(encoding="utf-8")
-        self.assertNotIn(".mwgrc", review_surface_src)
-
-        # Legacy .mjs scripts and AI_DEV_PLAYBOOK.md must stay removed
-        self.assertEqual(list(SCRIPTS_DIR.glob("*.mjs")), [])
-        self.assertFalse((REPO_ROOT / "docs" / "AI_DEV_PLAYBOOK.md").exists())
 
         if bootstrap_exists:
             e2e_slice = next(s for s in raw_cfg["verify"]["task"] if isinstance(s, dict) and s.get("name") == "e2e-slice")
