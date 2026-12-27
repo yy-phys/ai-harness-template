@@ -17,13 +17,13 @@
 
 確定内容に基づき、以下を簡潔に提示して合意を得る：
 - **プロファイル（`profile`）と技術スタック・ディレクトリ構成:**
-  - `web-ui` / `backend-api` / `cli-tool` のいずれか（複合構成時は配列指定可。例: `["web-ui", "backend-api"]`）を確定し、要件起点で最適な構成（必要時のみ代替1案）を提示して合意を得る。技術スタックおよびスタイリング手法は、コアハーネスの実行基盤（Python）や E2E ツールに引きずられず、プロダクト要件・UI の表現力・静的型安全性・配布形態・エコシステムに最も適した構成を中立に選定する。
+  - `web-ui` / `backend-api` / `cli-tool` のいずれか（複合構成時は配列指定可。例: `["web-ui", "backend-api"]`）を確定し、要件起点で最適な構成（必要時のみ代替1案）を提示して合意を得る。技術スタックおよびスタイリング手法は、コアハーネスの実行基盤（Python）・E2E ツール・ローカル環境に現在導入済みのランタイムやツール有無に引きずられず、プロダクト要件・UI の表現力・静的型安全性・機能境界の静的強制のしやすさ・配布形態・エコシステムから中立に選定する。要件起点の最良案がローカル未導入ランタイムの追加導入を要する場合や、ローカル環境制約（メモリ消費・ビルド負荷等）とのトレードオフがある場合は、最良案を無断で候補から外さず、「要件起点の最良案（導入前提と負荷特性を明記）」と「既存環境・低負荷を優先した代替案」を並べて提示し、人間に選択を委ねる。
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
   - ディレクトリ・境界・設計方針・言語ネイティブ強制機構（スライス配置先〔単一 `boundary.sliceDir`、複数 `boundary.sliceDirs`、または MVC/SSR 等のスライス外に分散配置されたファイル向け `boundary.slicePathPatterns`〕、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ。設計は **振る舞いを持たない型付きデータ・純粋関数・薄い I/O 層の分離（不変更新・外部境界スキーマ検証）**、静的型検査・境界分離・静的品質は**採用言語のネイティブ機構・Linter**を第一選択とする）。
   - 認可・テナント境界ガード（単一ユーザー／認証なしでは `該当なし`。RBAC・認証必須・マルチテナントでは入口ラッパー＋負の回帰テスト付き検査を初期構築対象に含める）。
   - **UI・デザイン方針（`profile: "web-ui"` のみ。非 UI は `該当なし`）:** `.agents/skills/web-ui-quality/SKILL.md` を参照し、`DESIGN.md` は特段の指定がなければ `https://github.com/voltagent/awesome-design-md` から具体的なリファレンス候補（1〜2案）を提案して合意する。`modern-web-guidance` は利用可能な環境でプラグイン／Skill として任意に参照する。
   - テスト・外部境界 E2E 構成（採用スタックの命名に合わせる `sdd.unitTestRegex` / `sdd.e2eTestRegex`〔別ルート分離時は `sdd.unitTestDir` / `sdd.e2eTestDir`〕、`sdd.e2eExemptSlices`、`trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨〕、プロファイル別の E2E ツール）：
-    - `web-ui`: **Python Playwright（`pytest` + `pytest-playwright` + `axe-playwright-python`）** を E2E 実行ツールの標準推奨とする（アプリ本体の言語・フレームワーク選定は制約せず、採用スタック標準の E2E ツールへ差替可）＋スクショ補助 `scripts/capture_screenshots.py`。
+    - `web-ui`: `.agents/skills/web-ui-quality/SKILL.md` 準拠の実ブラウザ E2E（標準推奨の Python Playwright はアプリ本体とは独立した外部ブラウザ実行基盤として利用でき、アプリ本体の言語を合わせる必要はない。採用スタック標準ツールへの差替可）＋スクショ補助 `scripts/capture_screenshots.py`。
     - `backend-api`: 実起動サーバ＋実DBの HTTP/RPC 結合 E2E＋`/healthz`。
     - `cli-tool`: 実プロセス実行 E2E（終了コード・stdout/stderr・パイプ・異常引数）。ライブラリ等で E2E 不要なら `sdd.requireE2eTest: false`。
   - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む、`verify.full` の `security` スロットには採用スタックの依存脆弱性監査コマンド。ローカル未導入でも CI で実行を担保する場合は `optionalInLocal: true`（ラッパー経由のツールでは副作用のない確認コマンドを `probeCmd` に任意併用可）または `ciOnly: true` を指定可、不要時は `null`〕、および `verify.fullTriggerPaths`〔依存マニフェスト・lockfile・主要設定・コード系マイグレーション・名前に `auth` を含まない認証/認可ファイルを登録。前方一致パス・glob非対応〕）。
@@ -57,7 +57,7 @@
    - コンパイラ／標準 Linter が見ない層に `scripts/project-checks/*.py`（または採用言語ネイティブ）を追加して `customChecks` へ登録する場合は、**最小の単体テスト（1〜2件）**を併設する。境界分離・認可・テスト衛生を委譲したネイティブ Linter 設定にも、意図的違反フィクスチャを失敗させる**負の回帰テスト（1〜2件）**を併設する。
    - DB・API・認証を持つ場合は内部モックなしの実DB結合テスト共通基盤を用意する。コード系 ORM マイグレーション採用時は言語ネイティブ機構または `scripts/project-checks/*` で破壊的操作を検知する（雛形: `docs/examples/check_code_migrations.py` をコピーして `customChecks` へ登録可）。
 4. **プロファイル別 E2E 共通基盤と初期スモーク:**
-   - **`web-ui`:** `.agents/skills/web-ui-quality/SKILL.md` に準拠（推奨: `pytest` + `pytest-playwright` + `axe-playwright-python`）。エラー監視・実行時アクセシビリティ監査・状態独立・`/healthz` 待機起動ラッパー（起動プロセスの早期終了時はタイムアウトを待たず `stderr` を出力して即失敗させる）・Desktop/Mobile 初期スモーク・基礎セキュリティヘッダ検証を組み込み、スクショ補助（例: `scripts/capture_screenshots.py`、マルチテーマ時は全テーマ指定）を用意する。
+   - **`web-ui`:** `.agents/skills/web-ui-quality/SKILL.md` に準拠（独立した外部ブラウザ検証基盤として構成）。エラー監視・実行時アクセシビリティ監査・状態独立・`/healthz` 待機起動ラッパー（起動プロセスの早期終了時はタイムアウトを待たず `stderr` を出力して即失敗させる）・Desktop/Mobile 初期スモーク・基礎セキュリティヘッダ検証を組み込み、スクショ補助（例: `scripts/capture_screenshots.py`、マルチテーマ時は全テーマ指定）を用意する。
    - **`backend-api`:** 実起動サーバ＋実DBに対する HTTP/RPC スモーク（`/healthz`・主要エラー形式・基礎セキュリティヘッダ）、`/healthz` 待機起動ラッパー（起動プロセスの早期終了時はタイムアウトを待たず `stderr` を出力して即失敗させる）、および状態独立な実行設定を用意する。
    - **`cli-tool`:** 実プロセス実行スモーク（`--help`・主要サブコマンド正常系・不正引数時の非0終了コードと stderr）を用意する（ライブラリ等で E2E 不要時はスキップ）。
 5. **最終同期と初回検証:** `README.md` の起動・実行・検証コマンドを実コマンドへ同期し、踏んだ罠があれば `.ai-rules/20-project-mutable.md` へ記録して `python3 scripts/sync_ai_rules.py` を実行。`python3 scripts/verify_full.py` の全通過と、**テスト用環境変数なしの素起動・素実行確認**を行う。

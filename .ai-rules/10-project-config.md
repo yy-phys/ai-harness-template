@@ -25,7 +25,7 @@
 - **外部アセット / CDN ポリシー（例: 外部CDN禁止・ローカル同梱のみ / 許可ドメイン限定）:** {{EXTERNAL_ASSET_CDN_POLICY}}
 
 ## テスト・外部境界E2E構成
-- **テスト・E2Eツールと配置先（`web-ui` 標準推奨: Python Playwright `pytest-playwright` + `axe-playwright-python`）:** {{TEST_AND_E2E_TOOLS_AND_PATHS}}
+- **テスト・E2Eツールと配置先（`web-ui` は `.agents/skills/web-ui-quality/SKILL.md` 準拠）:** {{TEST_AND_E2E_TOOLS_AND_PATHS}}
 - **E2E共通ヘルパー／監視方針:** {{E2E_COMMON_HELPER_PATH_AND_POLICY}}
 - **E2E除外スライス（純粋ドメイン/内部専用のみ）:** {{E2E_EXEMPT_SLICES_OR_NONE}}
 - **テスト環境分離・デバッグ（テスト用DB・サーバ自動起動・トレース・実行分離方針）:** {{E2E_ENV_ISOLATION_AND_TRACE_POLICY}}

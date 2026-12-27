@@ -67,12 +67,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Python
+      - name: Setup Python (core harness)
         uses: actions/setup-python@v5
         with:
           python-version: "{{CI_PYTHON_VERSION}}"
 
-      - name: Setup runtime and install dependencies
+      - name: Setup application toolchain and install dependencies
         shell: bash
         run: |
           {{CI_INSTALL_CMD}}
