@@ -28,9 +28,9 @@
   - API / DB / 認可 / 状態遷移: 上記 ＋ **モックなしの実DB・実ハンドラ・実認可を通す結合テスト**（マイグレーション追加時は旧スキーマ＋既存データ適用テスト1件含む）
   - スライスUI・主要導線: `verify:task <slice>`（`check:harness` → 静的検証 → 対象テスト → 対象E2E＋スモークE2E）
   - 共有UI/レイアウト・認証/認可・DBスキーマ・完成・リリース前: `verify:full`（全テスト＋全E2E＋`10` の Web 標準監査〔有効時〕）
-- **実ブラウザE2E下限:** UIなし専用スライスのみ `sdd.e2eExemptSlices` で除外可。主要導線・永続化・ネイティブUIは Desktop/Mobile 2ビューポート・a11y基準ロケータ（曖昧選択・固定待機禁止）・console/未処理例外/意図しない5xx検知・`@axe-core/playwright`（critical/serious 0件）・基礎セキュリティヘッダ/Cookieを検証する。初回構築および起動/環境変数/DB/認証変更時は、テスト用環境変数なしの素起動（`README.md` 手順で `/healthz`＋トップ/ログイン到達を確認する Fresh Boot Smoke）も実施する。
+- **実ブラウザE2E下限:** UIなし専用スライスのみ `sdd.e2eExemptSlices` で除外可。主要導線・永続化・ネイティブUIは Desktop/Mobile 2ビューポート・a11y基準ロケータ（曖昧選択・固定待機禁止）・console/未処理例外/意図しない5xx検知・`@axe-core/playwright`（critical/serious 0件）・基礎セキュリティヘッダ/Cookieを検証する。マルチテーマ（Light/Dark 等）対応時は全テーマでスクリーンショット取得と切替後の計算済みスタイル（`getComputedStyle`）変化を検証し、Canvas/SVG 等の動的描画がある場合は要素存在だけでなく実描画（非空ピクセルや幾何要素）も検証する。初回構築および起動/環境変数/DB/認証変更時は、テスト用環境変数なしの素起動（`README.md` 手順で `/healthz`＋トップ/ログイン到達を確認する Fresh Boot Smoke）も実施する。
 - **責務境界:** 汎用ハーネス（`scripts/check-harness.mjs`）は抽象検証に限定し、境界分離・テスト衛生・静的品質は採用言語のネイティブ機構/Linterを第一選択とする。それらが見ない層のみ `scripts/project-checks/*`（最小テスト併設）で補う。境界分離・認可・テスト衛生を担うネイティブ Linter ルールおよび `scripts/project-checks/*` には、意図的な違反を失敗させる**負の回帰テスト（1〜2件）**を併設し、設定のサイレント劣化を防ぐ。
-- **完了報告:** 固定長文形式は不要。**変更概要・適用した検証結果（終了コード/件数）・仕様/設定同期・`harness-allow` 件数と理由・`fitness` の `[WARN]` 残存状況**を簡潔に示す。E2E未実行時は完了扱いにせず理由と未検証範囲を明記して停止する。
+- **完了報告:** 固定長文形式は不要。**変更概要・適用した検証結果（終了コード/件数）・仕様/設定同期・`harness-allow` 件数と理由・`fitness` の `[WARN]` 残存状況・学習メモ更新/機械化結果**（バグ修正・独立評価 `NEEDS_FIX`・想定外エラーがあった場合は再現性ある罠を `20-project-mutable.md` へ記録または機械化したか）を簡潔に示す。E2E未実行時は完了扱いにせず理由と未検証範囲を明記して停止する。
 
 ## 5. 継続進化（ハーネス・アーキテクチャ・Skills の代謝）
 - **観測と自律昇格・剪定:** 検証ログは `.harness/metrics.jsonl` に自動蓄積される。初回遭遇の再現性ある罠・回避策は `.ai-rules/20-project-mutable.md`（上限50行）へ1〜3行追記し `node scripts/sync-ai-rules.mjs` で同期する（単発ミスは書かない）。再発する罠の機械化昇格と、不要になったルール・チェック・例外の剪定は `.agents/skills/harness-evolution/SKILL.md` に従う。

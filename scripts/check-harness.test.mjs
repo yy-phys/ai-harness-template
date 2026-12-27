@@ -75,12 +75,14 @@ test("config validation: rejects unknown keys and wrong types fail-closed", () =
         boundary: {
           sliceDir: "src/features",
           sliceDirs: "not-an-array",
+          slicePathPatterns: ["templates/no-placeholder.html"],
           unknownBoundaryKey: true,
         },
       }),
       fitness: {
         enabled: true,
         maxSharedRatio: 1.5,
+        maxDirectFullRate: 2,
         extraDirs: "not-an-array",
         failureRecoveryPasses: 0,
         unknownFitnessKey: true,
@@ -97,8 +99,10 @@ test("config validation: rejects unknown keys and wrong types fail-closed", () =
     assert.equal(res.status, 1);
     assert.match(res.stderr, /未知のキー 'unknownTopKey'/);
     assert.match(res.stderr, /'boundary\.sliceDirs'/);
+    assert.match(res.stderr, /'boundary\.slicePathPatterns'/);
     assert.match(res.stderr, /'boundary' に未知のキー 'unknownBoundaryKey'/);
     assert.match(res.stderr, /'fitness\.maxSharedRatio'/);
+    assert.match(res.stderr, /'fitness\.maxDirectFullRate'/);
     assert.match(res.stderr, /'fitness\.extraDirs'/);
     assert.match(res.stderr, /'fitness\.failureRecoveryPasses'/);
     assert.match(res.stderr, /'fitness' に未知のキー 'unknownFitnessKey'/);
@@ -1069,9 +1073,9 @@ test("fitness recovery decay, appDir/extraDirs line checks (without skewing shar
     const metricsFile = path.join(dir, ".harness/metrics.jsonl");
     fs.mkdirSync(path.dirname(metricsFile), { recursive: true });
     const failingMetrics = [
-      { tool: "verify-full", ok: false, failedStep: "e2e" },
-      { tool: "verify-full", ok: false, failedStep: "e2e" },
-      { tool: "verify-full", ok: false, failedStep: "e2e" },
+      { tool: "verify-full", escalatedFromTask: true, ok: false, failedStep: "e2e" },
+      { tool: "verify-full", escalatedFromTask: true, ok: false, failedStep: "e2e" },
+      { tool: "verify-full", escalatedFromTask: true, ok: false, failedStep: "e2e" },
       { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
       { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
       { tool: "check-harness", ok: false, stages: ["sdd"], failedStages: ["sdd"] },
@@ -1091,7 +1095,7 @@ test("fitness recovery decay, appDir/extraDirs line checks (without skewing shar
     // (b) 3 failures + 1 pass -> [INFO] recovering (1/2) only, NO repeated-failure [WARN], even when failOnWarn=true
     const recoveringMetrics = [
       ...failingMetrics,
-      { tool: "verify-full", ok: true, steps: [{ name: "e2e", ok: true }] },
+      { tool: "verify-full", escalatedFromTask: true, ok: true, steps: [{ name: "e2e", ok: true }] },
       { tool: "check-harness", ok: true, stages: ["sdd"], failedStages: [] },
     ];
     fs.writeFileSync(metricsFile, recoveringMetrics.map((m) => JSON.stringify(m)).join("\n") + "\n", "utf8");
@@ -1109,7 +1113,7 @@ test("fitness recovery decay, appDir/extraDirs line checks (without skewing shar
     // (c) Adding a 2nd consecutive pass clears both [WARN] and [INFO]
     const recoveredMetrics = [
       ...recoveringMetrics,
-      { tool: "verify-full", ok: true, steps: [{ name: "e2e", ok: true }] },
+      { tool: "verify-full", escalatedFromTask: true, ok: true, steps: [{ name: "e2e", ok: true }] },
       { tool: "check-harness", ok: true, stages: ["sdd"], failedStages: [] },
     ];
     fs.writeFileSync(metricsFile, recoveredMetrics.map((m) => JSON.stringify(m)).join("\n") + "\n", "utf8");
@@ -1128,6 +1132,140 @@ test("fitness recovery decay, appDir/extraDirs line checks (without skewing shar
     assert.match(vtRes.stdout, /仕様未変更の既存テスト変更 \(1\): \[要確認\] apps\/web\/features\/tasks\/tasks\.test\.ts/);
     assert.match(vtRes.stdout, /unit:audit/);
     assert.match(vtRes.stdout, /unit:tasks/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("boundary.slicePathPatterns: maps non-colocated templates/JS to slices across verify-task, allow, and fitness", () => {
+  const dir = createWorkspace({
+    "harness.config.json": JSON.stringify({
+      ...baseConfig({
+        boundary: {
+          sliceDir: "src/features",
+          slicePathPatterns: ["templates/features/{slice}.*", "static/js/{slice}.*"],
+          publicApiFiles: ["mod.rs"],
+          sharedDir: "src/shared",
+          sharedUiDir: "templates/ui",
+          sharedDomainDir: "crates/domain",
+          appDir: "src/app",
+        },
+        sdd: {
+          unitTestRegex: "_test\\.rs$",
+          e2eTestRegex: "\\.e2e\\.ts$",
+        },
+        verify: {
+          fullTriggerPaths: [],
+          task: [
+            {
+              name: "unit",
+              cmd: `${process.execPath} -e "console.log('RUN:unit:{slice}')"`,
+              cmdWhenNoSlice: `${process.execPath} -e "console.log('RUN:unit:all')"`,
+            },
+          ],
+          full: [{ name: "full", cmd: `${process.execPath} -e "console.log('RUN:full')"` }],
+        },
+      }),
+      fitness: { enabled: true, maxFileLines: 10, maxCoChangeSlices: 2 },
+      telemetry: { enabled: false },
+    }),
+    "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
+    "src/features/bench/SPEC.md": "# Bench\n",
+    "src/features/bench/mod.rs": "pub fn run() {}\n",
+    "src/features/history/SPEC.md": "# History\n",
+    "src/features/history/mod.rs": "pub fn list() {}\n",
+    "templates/features/bench.html": Array.from({ length: 12 }, (_, i) => `<div>${i}</div>`).join("\n"),
+    "templates/features/history.html": "<div>history</div>\n",
+    "static/js/bench.js": "export const x = 1; // harness-allow: legacy canvas helper\n",
+  });
+  try {
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    for (let i = 1; i <= 3; i++) {
+      fs.appendFileSync(path.join(dir, "templates/features/bench.html"), `\n<!-- c${i} -->`, "utf8");
+      fs.appendFileSync(path.join(dir, "templates/features/history.html"), `\n<!-- c${i} -->`, "utf8");
+      assert.equal(git(["add", "-A"]).status, 0);
+      assert.equal(git(["commit", "-m", `tpl ${i}`]).status, 0);
+    }
+
+    // 1. Editing non-colocated template & JS maps to 'bench' without escalating to verify:full
+    fs.appendFileSync(path.join(dir, "templates/features/bench.html"), "\n<!-- edit -->", "utf8");
+    fs.appendFileSync(path.join(dir, "static/js/bench.js"), "// edit\n", "utf8");
+    const vtRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+    assert.equal(vtRes.status, 0, vtRes.stderr);
+    assert.match(vtRes.stdout, /^RUN:unit:bench$/m);
+    assert.doesNotMatch(vtRes.stdout, /verify:full へ昇格/);
+
+    // 2. allow stage scans slicePathPatterns files
+    const allowRes = runNode(CHECK_HARNESS, dir, ["--only=allow"]);
+    assert.equal(allowRes.status, 0, allowRes.stderr);
+    assert.match(allowRes.stdout, /\[INFO\] harness-allow 検出 \(1件\)/);
+    assert.match(allowRes.stdout, /static\/js\/bench\.js:1 - legacy canvas helper/);
+
+    // 3. fitness detects maxFileLines & multi-slice git hotspot through slicePathPatterns
+    const fitRes = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(fitRes.status, 0, fitRes.stderr);
+    assert.match(fitRes.stdout, /templates\/features\/bench\.html/);
+    assert.match(fitRes.stdout, /ホットスポット/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("direct verify-full bypass sensor: ignores escalatedFromTask runs and warns on direct verify-full overuse", () => {
+  const dir = createWorkspace({
+    "docs/PRODUCT_SPEC.md": "# Product\n- rules\n",
+    "harness.config.json": JSON.stringify({
+      ...baseConfig({
+        verify: {
+          fullTriggerPaths: [],
+          task: [{ name: "t", cmd: `${process.execPath} -e "process.exit(0)"` }],
+          full: [{ name: "full-ok", cmd: `${process.execPath} -e "process.exit(0)"` }],
+        },
+      }),
+      fitness: { enabled: true, minTelemetryRuns: 5, maxDirectFullRate: 0.8 },
+      telemetry: { enabled: true },
+    }),
+  });
+  try {
+    const git = (gitArgs) =>
+      spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...gitArgs], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    assert.equal(git(["init", "-b", "main"]).status, 0);
+    assert.equal(git(["add", "-A"]).status, 0);
+    assert.equal(git(["commit", "-m", "init"]).status, 0);
+
+    // 1. Escalated runs via verify-task --changed tag verify-full with escalatedFromTask: true (no bypass warning)
+    for (let i = 1; i <= 5; i++) {
+      fs.appendFileSync(path.join(dir, "docs/PRODUCT_SPEC.md"), `- r${i}\n`, "utf8");
+      const escRes = runNode(VERIFY_TASK, dir, ["--changed"]);
+      assert.equal(escRes.status, 0, escRes.stderr);
+    }
+    const entriesAfterEsc = fs
+      .readFileSync(path.join(dir, ".harness/metrics.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    assert.ok(entriesAfterEsc.filter((e) => e.tool === "verify-full").every((e) => e.escalatedFromTask === true));
+    const fitNoWarn = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(fitNoWarn.status, 0, fitNoWarn.stderr);
+    assert.doesNotMatch(fitNoWarn.stdout, /verify:full の直接実行比率が高くなっています/);
+
+    // 2. Direct verify-full runs (bypassing verify:task --changed) trigger warning
+    fs.rmSync(path.join(dir, ".harness/metrics.jsonl"));
+    for (let i = 1; i <= 5; i++) {
+      const fullRes = runNode(VERIFY_FULL, dir);
+      assert.equal(fullRes.status, 0, fullRes.stderr);
+    }
+    const fitWarn = runNode(CHECK_HARNESS, dir, ["--only=fitness"]);
+    assert.equal(fitWarn.status, 0, fitWarn.stderr);
+    assert.match(fitWarn.stdout, /verify:full の直接実行比率が高くなっています \(100% > 80%, direct=5\/5\)/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

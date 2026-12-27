@@ -58,6 +58,80 @@ const isConfigured = (rel) =>
 const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const isStringOrNull = (v) => v === null || typeof v === "string";
 const isStringArray = (v) => Array.isArray(v) && v.every((item) => typeof item === "string");
+const isSlicePathPatterns = (v) => isStringArray(v) && v.every((p) => !isConfigured(p) || p.includes("{slice}"));
+
+function compileSlicePathPatterns(config) {
+  const rawList = config.boundary?.slicePathPatterns;
+  if (!Array.isArray(rawList)) return [];
+  /** @type {Array<{ regex: RegExp, staticPrefix: string }>} */
+  const compiled = [];
+  for (const raw of rawList) {
+    if (!isConfigured(raw)) continue;
+    const pattern = normalizeRelPath(raw);
+    if (!pattern.includes("{slice}")) continue;
+    const firstMeta = pattern.search(/\{slice\}|\*|\?/);
+    const beforeMeta = firstMeta === -1 ? pattern : pattern.slice(0, firstMeta);
+    const lastSlash = beforeMeta.lastIndexOf("/");
+    const staticPrefix = lastSlash === -1 ? "" : beforeMeta.slice(0, lastSlash);
+
+    const SLICE_TOKEN = "__HARNESS_SLICE_TOKEN__";
+    const GLOB_DS_SLASH = "__HARNESS_DS_SLASH__";
+    const GLOB_SLASH_DS_SLASH = "__HARNESS_SLASH_DS_SLASH__";
+    const GLOB_SLASH_DS = "__HARNESS_SLASH_DS__";
+    const GLOB_DS = "__HARNESS_DS__";
+    const GLOB_STAR = "__HARNESS_STAR__";
+    const GLOB_Q = "__HARNESS_Q__";
+
+    let expr = pattern
+      .replaceAll("{slice}", SLICE_TOKEN)
+      .replace(/\/\*\*\//g, GLOB_SLASH_DS_SLASH)
+      .replace(/\*\*\//g, GLOB_DS_SLASH)
+      .replace(/\/\*\*$/g, GLOB_SLASH_DS)
+      .replace(/\*\*/g, GLOB_DS)
+      .replace(/\*/g, GLOB_STAR)
+      .replace(/\?/g, GLOB_Q)
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replaceAll(GLOB_SLASH_DS_SLASH, "(?:/.+/|/)")
+      .replaceAll(GLOB_DS_SLASH, "(?:.+/)?")
+      .replaceAll(GLOB_SLASH_DS, "(?:/.*)?")
+      .replaceAll(GLOB_DS, ".*")
+      .replaceAll(GLOB_STAR, "[^/]*")
+      .replaceAll(GLOB_Q, "[^/]");
+
+    let first = true;
+    expr = expr.replaceAll(SLICE_TOKEN, () => {
+      if (first) {
+        first = false;
+        return "([A-Za-z0-9._-]+)";
+      }
+      return "\\1";
+    });
+    compiled.push({ regex: new RegExp(`^${expr}$`), staticPrefix });
+  }
+  return compiled;
+}
+
+function collectSlicePatternFiles(config) {
+  const patterns = compileSlicePathPatterns(config);
+  if (patterns.length === 0) return [];
+  /** @type {Set<string>} */
+  const seen = new Set();
+  /** @type {Array<{ absPath: string, relPath: string, sliceName: string }>} */
+  const out = [];
+  for (const { regex, staticPrefix } of patterns) {
+    const startDir = staticPrefix ? path.join(ROOT, staticPrefix) : ROOT;
+    for (const fileAbs of collectFiles(startDir, /.*/)) {
+      const resolved = path.resolve(fileAbs);
+      if (seen.has(resolved)) continue;
+      const relPath = toPosix(path.relative(ROOT, resolved));
+      const match = relPath.match(regex);
+      if (!match || !match[1]) continue;
+      seen.add(resolved);
+      out.push({ absPath: resolved, relPath, sliceName: match[1] });
+    }
+  }
+  return out;
+}
 
 /** @param {string} dir @param {RegExp} fileRegex */
 function collectFiles(dir, fileRegex) {
@@ -191,6 +265,7 @@ const CONFIG_SCHEMA = {
     boundary: {
       sliceDir: ["string|null", isStringOrNull],
       sliceDirs: ["string[]", isStringArray],
+      slicePathPatterns: ["string[] (each containing {slice})", isSlicePathPatterns],
       publicApiFiles: ["string[]", isStringArray],
       sharedDir: ["string|null", isStringOrNull],
       sharedUiDir: ["string|null", isStringOrNull],
@@ -227,6 +302,7 @@ const CONFIG_SCHEMA = {
       maxVerifyTaskSec: ["number", isPositiveNumber],
       maxVerifyFullSec: ["number", isPositiveNumber],
       maxFullEscalationRate: ["number (0-1]", isUnitInterval],
+      maxDirectFullRate: ["number (0-1]", isUnitInterval],
       minTelemetryRuns: ["number (>=1)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 1],
       repeatedFailureThreshold: ["number (>=2)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 2],
       maxCoChangeSlices: ["number (>=2)", (v) => typeof v === "number" && Number.isFinite(v) && v >= 2],
@@ -821,6 +897,10 @@ function checkAllowAudit(config) {
       sourceFiles.add(path.resolve(fileAbs));
     }
   }
+  for (const { absPath } of collectSlicePatternFiles(config)) {
+    if (NON_SOURCE_EXT_RE.test(absPath) || /\.sql$/i.test(absPath)) continue;
+    sourceFiles.add(absPath);
+  }
 
   if (sourceFiles.size === 0) {
     return { violations: [], allows: [], skipped: "検査対象のソースファイル未作成のためスキップ" };
@@ -881,6 +961,7 @@ function checkFitness(config) {
   const maxVerifyTaskSec = isPositiveNumber(opts.maxVerifyTaskSec) ? opts.maxVerifyTaskSec : 60;
   const maxVerifyFullSec = isPositiveNumber(opts.maxVerifyFullSec) ? opts.maxVerifyFullSec : 180;
   const maxFullEscalationRate = isUnitInterval(opts.maxFullEscalationRate) ? opts.maxFullEscalationRate : 0.6;
+  const maxDirectFullRate = isUnitInterval(opts.maxDirectFullRate) ? opts.maxDirectFullRate : 0.8;
   const minTelemetryRuns = isPositiveNumber(opts.minTelemetryRuns) ? opts.minTelemetryRuns : 5;
   const repeatedFailureThreshold =
     isPositiveNumber(opts.repeatedFailureThreshold) && opts.repeatedFailureThreshold >= 2
@@ -968,13 +1049,16 @@ function checkFitness(config) {
     }
   }
 
-  // appDir および fitness.extraDirs は行数監視に含めるが sharedRatio の計算には混ぜない
+  // appDir・fitness.extraDirs・boundary.slicePathPatterns は行数監視に含めるが sharedRatio の計算には混ぜない
   for (const dirRel of [b.appDir, ...(Array.isArray(opts.extraDirs) ? opts.extraDirs : [])]) {
     if (!isConfigured(dirRel)) continue;
     const absDir = path.join(ROOT, normalizeRelPath(dirRel));
     for (const fileAbs of collectFiles(absDir, /.*/)) {
       extraLineCheckSet.add(path.resolve(fileAbs));
     }
+  }
+  for (const { absPath } of collectSlicePatternFiles(config)) {
+    extraLineCheckSet.add(absPath);
   }
 
   const inspected = new Set([...sliceFileSet, ...sharedFileSet, ...extraLineCheckSet]);
@@ -1062,6 +1146,20 @@ function checkFitness(config) {
         findings.push({
           msg: `verify:full 昇格率が閾値を超えています (${(rate * 100).toFixed(0)}% >= ${(maxFullEscalationRate * 100).toFixed(0)}%${topReasons ? `, 上位: ${topReasons}` : ""})`,
           fix: "ナビ・ルート定義のレジストリ化や共有領域のサブ分割で日常変更をスライス内へ閉じてください",
+        });
+      }
+    }
+
+    const recentVerifyRuns = telemetry.entries
+      .filter((e) => e.tool === "verify-task" || (e.tool === "verify-full" && e.escalatedFromTask !== true))
+      .slice(-10);
+    if (recentVerifyRuns.length >= minTelemetryRuns) {
+      const directFullCount = recentVerifyRuns.filter((e) => e.tool === "verify-full").length;
+      const directRate = directFullCount / recentVerifyRuns.length;
+      if (directRate > maxDirectFullRate) {
+        findings.push({
+          msg: `verify:full の直接実行比率が高くなっています (${(directRate * 100).toFixed(0)}% > ${(maxDirectFullRate * 100).toFixed(0)}%, direct=${directFullCount}/${recentVerifyRuns.length})`,
+          fix: "日常タスクの検証は verify:task --changed を経由してください（共有領域・設定変更時は自動で verify:full へ昇格し、昇格率テレメトリも蓄積されます）",
         });
       }
     }
@@ -1157,13 +1255,25 @@ function checkFitness(config) {
 
   // 6. Git 複数スライス同時変更ホットスポット
   const sliceDirPrefixes = getConfiguredSliceDirs(config).map((d) => `${d}/`);
-  if (sliceDirPrefixes.length > 0 && slices.length >= maxCoChangeSlices && fs.existsSync(path.join(ROOT, ".git"))) {
+  const compiledSlicePatterns = compileSlicePathPatterns(config);
+  if (
+    (sliceDirPrefixes.length > 0 || compiledSlicePatterns.length > 0) &&
+    slices.length >= maxCoChangeSlices &&
+    fs.existsSync(path.join(ROOT, ".git"))
+  ) {
     const gitRes = spawnSync("git", ["-c", "core.quotepath=false", "log", "--name-only", "--pretty=format:---", "-n", "20"], {
       cwd: ROOT,
       encoding: "utf8",
     });
     if (gitRes.status === 0 && gitRes.stdout) {
       const validSliceRelDirs = new Set(slices.map((s) => s.relDir));
+      /** @type {Map<string, string[]>} */
+      const sliceNameToRelDirs = new Map();
+      for (const s of slices) {
+        const list = sliceNameToRelDirs.get(s.name) ?? [];
+        list.push(s.relDir);
+        sliceNameToRelDirs.set(s.name, list);
+      }
       let hotspotCommits = 0;
       const commits = gitRes.stdout.split(/^---$/m);
       for (const block of commits) {
@@ -1171,12 +1281,25 @@ function checkFitness(config) {
         const touched = new Set();
         for (const rawLine of block.split(/\r?\n/)) {
           const file = rawLine.trim().replace(/\\/g, "/");
+          if (!file) continue;
+          let matched = false;
           for (const prefix of sliceDirPrefixes) {
             if (!file.startsWith(prefix)) continue;
             const seg = file.slice(prefix.length).split("/")[0];
             const relDir = seg ? `${prefix}${seg}` : "";
             if (relDir && validSliceRelDirs.has(relDir)) touched.add(relDir);
+            matched = true;
             break;
+          }
+          if (!matched && compiledSlicePatterns.length > 0) {
+            for (const { regex } of compiledSlicePatterns) {
+              const m = file.match(regex);
+              if (!m || !m[1]) continue;
+              const relDirs = sliceNameToRelDirs.get(m[1]);
+              if (relDirs && relDirs.length === 1) touched.add(relDirs[0]);
+              else if (relDirs && relDirs.length > 1) touched.add(m[1]);
+              break;
+            }
           }
         }
         if (touched.size >= maxCoChangeSlices) hotspotCommits++;

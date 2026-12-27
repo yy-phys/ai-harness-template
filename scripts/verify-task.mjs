@@ -194,6 +194,59 @@ function getConfiguredSliceDirs(config) {
   return [...out];
 }
 
+function compileSlicePathPatterns(config) {
+  const rawList = config.boundary?.slicePathPatterns;
+  if (!Array.isArray(rawList)) return [];
+  const compiled = [];
+  for (const raw of rawList) {
+    if (!isConfigured(raw)) continue;
+    const pattern = normalizeRelPath(raw);
+    if (!pattern.includes("{slice}")) continue;
+    const SLICE_TOKEN = "__HARNESS_SLICE_TOKEN__";
+    const GLOB_DS_SLASH = "__HARNESS_DS_SLASH__";
+    const GLOB_SLASH_DS_SLASH = "__HARNESS_SLASH_DS_SLASH__";
+    const GLOB_SLASH_DS = "__HARNESS_SLASH_DS__";
+    const GLOB_DS = "__HARNESS_DS__";
+    const GLOB_STAR = "__HARNESS_STAR__";
+    const GLOB_Q = "__HARNESS_Q__";
+
+    let expr = pattern
+      .replaceAll("{slice}", SLICE_TOKEN)
+      .replace(/\/\*\*\//g, GLOB_SLASH_DS_SLASH)
+      .replace(/\*\*\//g, GLOB_DS_SLASH)
+      .replace(/\/\*\*$/g, GLOB_SLASH_DS)
+      .replace(/\*\*/g, GLOB_DS)
+      .replace(/\*/g, GLOB_STAR)
+      .replace(/\?/g, GLOB_Q)
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replaceAll(GLOB_SLASH_DS_SLASH, "(?:/.+/|/)")
+      .replaceAll(GLOB_DS_SLASH, "(?:.+/)?")
+      .replaceAll(GLOB_SLASH_DS, "(?:/.*)?")
+      .replaceAll(GLOB_DS, ".*")
+      .replaceAll(GLOB_STAR, "[^/]*")
+      .replaceAll(GLOB_Q, "[^/]");
+
+    let first = true;
+    expr = expr.replaceAll(SLICE_TOKEN, () => {
+      if (first) {
+        first = false;
+        return "([A-Za-z0-9._-]+)";
+      }
+      return "\\1";
+    });
+    compiled.push(new RegExp(`^${expr}$`));
+  }
+  return compiled;
+}
+
+function matchSliceFromPatterns(file, compiledPatterns) {
+  for (const regex of compiledPatterns) {
+    const m = file.match(regex);
+    if (m && m[1]) return m[1];
+  }
+  return null;
+}
+
 function getSliceRoots(config) {
   const roots = [];
   for (const dir of [...getConfiguredSliceDirs(config), config.sdd?.unitTestDir, config.sdd?.e2eTestDir]) {
@@ -210,6 +263,7 @@ function classifyChanges(changedFiles, config) {
   const sliceDirs = getConfiguredSliceDirs(config);
   const slicePrefixes = sliceDirs.map((d) => `${d}/`);
   const sliceRootPrefixes = getSliceRoots(config).map((d) => `${d}/`);
+  const compiledSlicePatterns = compileSlicePathPatterns(config);
   const fullTriggerDirs = [
     b.sharedDir,
     b.sharedUiDir,
@@ -248,6 +302,7 @@ function classifyChanges(changedFiles, config) {
       fullReasons.push(file);
     }
 
+    let matchedSlice = false;
     if (slicePrefixes.length > 0) {
       for (const prefix of sliceRootPrefixes) {
         if (!file.startsWith(prefix)) continue;
@@ -257,9 +312,24 @@ function classifyChanges(changedFiles, config) {
             const sliceAbs = path.join(ROOT, sp, seg);
             return fs.existsSync(sliceAbs) && fs.statSync(sliceAbs).isDirectory();
           });
-          if (existsInAny) sliceSet.add(seg);
+          if (existsInAny) {
+            sliceSet.add(seg);
+            matchedSlice = true;
+          }
         }
         break;
+      }
+    }
+    if (!matchedSlice && compiledSlicePatterns.length > 0) {
+      const seg = matchSliceFromPatterns(file, compiledSlicePatterns);
+      if (seg && !seg.startsWith(".") && !seg.startsWith("_")) {
+        const existsInAny =
+          slicePrefixes.length === 0 ||
+          slicePrefixes.some((sp) => {
+            const sliceAbs = path.join(ROOT, sp, seg);
+            return fs.existsSync(sliceAbs) && fs.statSync(sliceAbs).isDirectory();
+          });
+        if (existsInAny) sliceSet.add(seg);
       }
     }
   }
@@ -281,6 +351,7 @@ function printReviewSurface(changedFiles, modifiedTracked, config, usedHeadFallb
   const productSpec = isConfigured(sdd.productSpecPath) ? normalizeRelPath(sdd.productSpecPath) : "docs/PRODUCT_SPEC.md";
   const slicePrefixes = getConfiguredSliceDirs(config).map((d) => `${d}/`);
   const sliceRootPrefixes = getSliceRoots(config).map((d) => `${d}/`);
+  const compiledSlicePatterns = compileSlicePathPatterns(config);
   const rawApis = Array.isArray(b.publicApiFiles) ? b.publicApiFiles.filter(isConfigured) : [];
   const apiExact = new Set(rawApis.map((f) => f.replace(/^\/+|\/+$/g, "")));
   const configuredTriggers = getConfiguredTriggerPaths(config);
@@ -323,12 +394,16 @@ function printReviewSurface(changedFiles, modifiedTracked, config, usedHeadFallb
       (() => {
         if (changedSet.has(productSpec)) return false;
         if (slicePrefixes.length > 0) {
+          let seg = null;
           for (const prefix of sliceRootPrefixes) {
             if (!file.startsWith(prefix)) continue;
-            const seg = file.slice(prefix.length).split("/")[0];
-            if (seg && slicePrefixes.some((sp) => changedSet.has(`${sp}${seg}/${specName}`))) return false;
+            seg = file.slice(prefix.length).split("/")[0] || null;
             break;
           }
+          if (!seg && compiledSlicePatterns.length > 0) {
+            seg = matchSliceFromPatterns(file, compiledSlicePatterns);
+          }
+          if (seg && slicePrefixes.some((sp) => changedSet.has(`${sp}${seg}/${specName}`))) return false;
         }
         return true;
       })() &&
@@ -497,7 +572,7 @@ if (changedMode) {
     const localFull = path.join(ROOT, "scripts/verify-full.mjs");
     const fullScript = fs.existsSync(localFull) ? localFull : path.join(SCRIPT_DIR, "verify-full.mjs");
     const fullArgs = [fullScript, `--root=${ROOT}`, ...(dryRun ? ["--dry-run"] : [])];
-    const escEnv = { ...process.env };
+    const escEnv = { ...process.env, HARNESS_ESCALATED_FROM_TASK: "1" };
     delete escEnv.HARNESS_ROOT;
     const res = spawnSync(process.execPath, fullArgs, {
       cwd: ROOT,

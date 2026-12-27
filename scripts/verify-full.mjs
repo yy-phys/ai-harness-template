@@ -7,6 +7,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const rootArg = args.find((a) => a.startsWith("--root="));
 const dryRun = args.includes("--dry-run");
+const escalatedFromTask = process.env.HARNESS_ESCALATED_FROM_TASK === "1";
 
 const ROOT = path.resolve(
   rootArg ? rootArg.slice("--root=".length) : process.env.HARNESS_ROOT || path.resolve(SCRIPT_DIR, "..")
@@ -116,6 +117,7 @@ for (let i = 0; i < steps.length; i++) {
     stepResults.push({ name, ok: false, sec: secNum });
     appendMetric(config, {
       tool: "verify-full",
+      ...(escalatedFromTask ? { escalatedFromTask: true } : {}),
       ok: false,
       failedStep: name,
       exitCode: 1,
@@ -129,6 +131,7 @@ for (let i = 0; i < steps.length; i++) {
     stepResults.push({ name, ok: false, sec: secNum });
     appendMetric(config, {
       tool: "verify-full",
+      ...(escalatedFromTask ? { escalatedFromTask: true } : {}),
       ok: false,
       failedStep: name,
       exitCode,
@@ -147,6 +150,7 @@ for (let i = 0; i < steps.length; i++) {
 const totalSecNum = Number(((Date.now() - startedAll) / 1000).toFixed(2));
 appendMetric(config, {
   tool: "verify-full",
+  ...(escalatedFromTask ? { escalatedFromTask: true } : {}),
   ok: true,
   totalSec: totalSecNum,
   steps: stepResults,

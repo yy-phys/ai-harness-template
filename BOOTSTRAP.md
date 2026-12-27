@@ -58,7 +58,7 @@ Project Configuration はロックされていないため、人間から「設�
    - **エラー監視・実行時アクセシビリティ監査:** 未処理例外・意図しないコンソールエラー・5xx 応答を失敗検知（異常系検証の 4xx ログのみ明示除外可）しつつ、`@axe-core/playwright` 等による実行時アクセシビリティ監査（critical / serious 0件）を共通ヘルパーに組み込む。
    - **状態独立と並列耐性:** テスト間で状態（DB・クライアントストレージ等）を独立させる。SQLite 等の単一ファイル DB を共有する構成では、件数アサーション等の並列競合を防ぐため **初期設定を `workers: 1` とするかテストごとの DB 分離**を徹底する。
    - **開発環境との非干渉:** 開発サーバと衝突せず再現性高く配信できる実行環境（ビルド済み配信や別ポート等）を設定し、起動待機には `GET /healthz` を利用する。テストDB初期化・シード・専用ポート・非同期ジョブのインライン化等をまとめた起動ラッパー（例: `bin/e2e-server` / `scripts/start-e2e-server.mjs`）を 1 ファイル置くとクロスプラットフォームで安定する。
-   - **初期スモークE2E:** アプリシェル（主要ランドマーク・可視コントロール操作・Desktop/Mobile 横はみ出し・`@axe-core/playwright` 監査）に加え、基礎セキュリティヘッダ（`X-Content-Type-Options: nosniff`・`X-Frame-Options` または CSP `frame-ancestors`、認証あり時は Cookie の `HttpOnly` / `SameSite`）を検証する。UIを持つアプリでは、主要画面の Desktop/Mobile スクショを固定パスへ出力する補助コマンド（例: `e2e:screenshots`）を用意しておくと Second Round / `independent-evaluate` の再現性が上がる。
+   - **初期スモークE2E:** アプリシェル（主要ランドマーク・可視コントロール操作・Desktop/Mobile 横はみ出し・`@axe-core/playwright` 監査）に加え、基礎セキュリティヘッダ（`X-Content-Type-Options: nosniff`・`X-Frame-Options` または CSP `frame-ancestors`、認証あり時は Cookie の `HttpOnly` / `SameSite`）を検証する。UIを持つアプリでは、主要画面の Desktop/Mobile スクショを固定パスへ出力する補助コマンド（例: `e2e:screenshots`。マルチテーマ対応時は全テーマを明示指定して撮影）を用意しておくと Second Round / `independent-evaluate` の再現性が上がる。
 5. **最終同期と初回検証:** `README.md` の起動・検証コマンドを実コマンドへ同期する。立ち上げ中に踏んだ再現性ある罠があれば `.ai-rules/20-project-mutable.md` へ記録して `node scripts/sync-ai-rules.mjs` を実行する。初回は先に `harness → static → unit` を通して切り分けてから、`node scripts/verify-full.mjs` の全通過を確認する。あわせて**テスト用環境変数なしで `README.md` の起動手順どおり素起動し、`/healthz`＋トップ/ログイン画面まで到達できること（Fresh Boot Smoke）**を確認する。
 
 ---
