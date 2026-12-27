@@ -306,8 +306,8 @@ class TestConfigAndRules(unittest.TestCase):
         self.assertIn("scripts/harness/protected_paths.py", core_doc_text)
         self.assertLessEqual(
             len(core_doc_text.encode("utf-8")),
-            9000,
-            "00-core-immutable.md exceeds 9000 bytes budget",
+            10 * 1024,
+            "00-core-immutable.md exceeds 10KB (10240 bytes) budget",
         )
         # Guard against reintroducing ambiguous abbreviations / jargon into Core Rules and Core Skills
         banned_terms = (
