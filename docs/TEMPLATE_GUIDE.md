@@ -12,7 +12,7 @@
 - **制約の追加・強化は自律実行可、削除・緩和は人間承認必須:** 日常のスライス開発、非破壊リファクタリング、および**制約強化方向**のハーネス育成（Linter・`scripts/project-checks/*`・Project/Temporary Skill の追加改善）は事前停止なしで自律完遂します。人間の事前承認ゲートは Core Rules 変更・既存ガードの削除/緩和・テスト弱体化・不可逆操作に絞ります。
 - **客観的検証（テスト・ハーネス・実出力による判定）と生データ起点:** 実装者の自己採点に頼らず、テスト/E2E/ハーネス結果・生スクリーンショット・実HTTP/CLI出力・`.harness/metrics.jsonl` という一次情報を根拠にします。規定の起動基準を満たす変更時は `.agents/skills/independent-evaluate/SKILL.md` で実装文脈を切り離した独立評価を行います。
 - **完全 Node.js 非依存（Python 3.9+ 標準ライブラリのみ・POSIX 前提）:** コアハーネスは Linux / macOS / WSL 標準の `python3` のみで動作し、AI サンドボックスや非 JS スタックでも摩擦なく実行・自己テストできます。`web-ui` の実ブラウザ E2E も **Python Playwright（`pytest-playwright` + `axe-playwright-python`）** を標準推奨し、`modern-web-guidance` はエージェント環境側のプラグイン／Skill として**完全オプトイン**（CLI 監査も任意）としています。
-- **モジュール分割（`scripts/harness/`）と 400 行未満維持:** 旧単一スクリプト間の重複を解消し、CLI 入口・共通処理・設定検証・各ステージ・Review Surface をすべて 400 行未満に整理しています。
+- **責務単位のモジュール分割（`scripts/harness/`）:** CLI 入口・共通処理・設定検証・各ステージ・Review Surface を高凝集・疎結合な単位へ整理し、プロジェクトに応じて必要なステージや機能を取捨選択しやすくしています。
 - **ハーネスの代謝（機械化昇格＋不要ルールの定期削除）:** 再発する失敗は機械チェック（負の回帰テスト付き）へ昇格させ、モデル進化や構成変更で役目を終えたメモ・Temporary Skill・不要例外は `.agents/skills/harness-evolution/SKILL.md` で削除し続けます。
 - **4つの設計軸:**
   1. **薄い汎用ハーネス＋Fail-Closed 設定検証:** 未知キー・型ミス・不正 `profile`・`{slice}` 欠落パターンを即時ブロックし、対象 0 件のステージは必ず `[SKIP]` とします。
@@ -48,7 +48,7 @@
 | `scripts/verify_task.py` | `verify.task` 単一プロセス直列ランナー（`--changed` / `<slice>` / `--review-surface` / `--eval-bundle`） | **Core Rules**（ロック） | 原則不変 |
 | `scripts/verify_full.py` | `verify.full` 単一プロセス直列ランナー | **Core Rules**（ロック） | 原則不変 |
 | `scripts/harness/*` | 共通モジュール（`common`, `config`, `protected_paths`, `stages_core`, `stages_audit`, `stage_fitness`, `fitness_telemetry`, `review_surface`） | **Core Rules**（ロック） | 原則不変 |
-| `scripts/tests/*` | ゼロ依存 `unittest` 自己テスト（各 < 400行） | **Core Rules**（ロック） | 原則不変 |
+| `scripts/tests/*` | ゼロ依存 `unittest` 自己テスト | **Core Rules**（ロック） | 原則不変 |
 | `.githooks/pre-commit` | Core Rules ロック・未ステージ設定検査・`check_harness.py` 実行（`protected_paths.py` を単一の正本として参照） | **Core Rules**（ロック） | 原則不変 |
 | `.github/workflows/harness-guard.yml` | ハーネス自己テスト・Core ステージ検証・`fitness` Summary・PR 保護＆Review Surface | **Core Rules**（ロック） | 原則不変 |
 | `.github/workflows/ci.yml` | Gitleaks・プロジェクト足場検知・`verify:full` | **Project Config**（合意） | 構成変更時に更新 |
@@ -63,7 +63,7 @@
 3. **`trace`（`trace.enabled: true` 時）:** 各スライス `SPEC.md` の `AC-01`... とテストファイルの双方向網羅突合（未検証 AC・孤児 AC 参照を検出。1テスト複数 AC・複数テスト同一 AC も可。`trace.extraTestDirs` 設定時は複数スライス横断テストからの `<slice>:AC-01` / `<slice>/AC-01` 明示参照およびプロジェクト内一意 ID 参照も計上）
 4. **`migration-safety`:** SQL マイグレーションの破壊的 DDL・`DEFAULT` なし `NOT NULL` カラム追加に加え、Git 管理下の確定済み SQL ファイルの改変・削除をブロック（`migrationSafety.checkImmutability` 既定 `true`、改変のみ先頭5行以内の `-- harness-allow: <5文字以上の理由>` で例外可）
 5. **`allow`:** 全ソース（スライス・共有領域・`appDir`・テストDir・`fitness.extraDirs`・`boundary.slicePathPatterns`、`.sql` と非ソース除外）のコメント形式 `harness-allow` を走査し、理由5文字未満ブロック・有効例外一覧・`allowCount` 反映
-6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** スライス数・スライス内ファイル数（テストファイル除外）・単一ファイル行数（テスト・`appDir`・`extraDirs`・`slicePathPatterns` 含む）・共有領域比率（テストファイル除外）・`.harness/metrics.jsonl`（`fitness_telemetry.py` 分離。遅延・昇格率〔ハーネス構成変更のみの昇格を除外〕・直接 `verify:full` 実行比率〔既定 `maxDirectFullRate: 0.8`〕・ツール別窓＋3段階回復減衰〔既定 `failureRecoveryPasses: 2`、回復中 `[INFO]` 表示〕付き同一失敗反復）・Git ホットスポット（`sliceDirs`＋`slicePathPatterns`）・`20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）
+6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** スライス数・スライス内ファイル数（テストファイル除外）・単一ファイル行数（既定 800 行、テストファイル除外、`appDir`・`extraDirs`・`slicePathPatterns` 含む）・共有領域比率（テストファイル除外）・`.harness/metrics.jsonl`（`fitness_telemetry.py` 分離。遅延・昇格率〔ハーネス構成変更のみの昇格を除外〕・直接 `verify:full` 実行比率〔既定 `maxDirectFullRate: 0.8`〕・ツール別窓＋3段階回復減衰〔既定 `failureRecoveryPasses: 2`、回復中 `[INFO]` 表示〕付き同一失敗反復）・Git ホットスポット（`sliceDirs`＋`slicePathPatterns`）・`20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）
 7. **`custom`:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。境界分離・認可・テスト衛生を担うネイティブ Linter ルールと合わせ、サイレント劣化を防ぐ**負の回帰テスト（1〜2件）**を併設する
 
 ---

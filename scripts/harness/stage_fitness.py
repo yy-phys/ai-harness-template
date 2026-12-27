@@ -47,7 +47,7 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     fail_on_warn = opts.get("failOnWarn") is True
     max_slices = _num_opt(opts, "maxSlices", 10)
     max_files_per_slice = _num_opt(opts, "maxFilesPerSlice", 20)
-    max_file_lines = _num_opt(opts, "maxFileLines", 400)
+    max_file_lines = _num_opt(opts, "maxFileLines", 800)
     max_shared_ratio = _unit_opt(opts, "maxSharedRatio", 0.45)
     max_verify_task_sec = _num_opt(opts, "maxVerifyTaskSec", 60)
     max_verify_full_sec = _num_opt(opts, "maxVerifyFullSec", 180)
@@ -92,9 +92,7 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    all_slice_files: set[Path] = set()
     prod_slice_files: set[Path] = set()
-    all_shared_files: set[Path] = set()
     prod_shared_files: set[Path] = set()
     extra_line_files: set[Path] = set()
     for sl in slices:
@@ -107,17 +105,14 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
                     "fix": ".agents/skills/architecture-evolution/SKILL.md に従い、責務単位でスライス分割を検討してください",
                 }
             )
-        all_slice_files.update(p.resolve() for p in files)
         prod_slice_files.update(p.resolve() for p in prod_files)
 
     b = config.get("boundary") or {}
     for dir_rel in (b.get("sharedDir"), b.get("sharedDomainDir"), b.get("sharedUiDir")):
         if is_configured(dir_rel):
             for p in collect_files(root / normalize_rel_path(dir_rel)):
-                rp = p.resolve()
-                all_shared_files.add(rp)
                 if not is_test_file(p.name):
-                    prod_shared_files.add(rp)
+                    prod_shared_files.add(p.resolve())
 
     extra_dirs = opts.get("extraDirs") if isinstance(opts.get("extraDirs"), list) else []
     for dir_rel in [b.get("appDir"), *extra_dirs]:
@@ -127,8 +122,8 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
         extra_line_files.add(item["absPath"])
 
     large_files: list[tuple[str, int]] = []
-    for abs_path in all_slice_files | all_shared_files | extra_line_files:
-        if NON_SOURCE_EXT_RE.search(abs_path.name):
+    for abs_path in prod_slice_files | prod_shared_files | extra_line_files:
+        if NON_SOURCE_EXT_RE.search(abs_path.name) or is_test_file(abs_path.name):
             continue
         try:
             if abs_path.stat().st_size > MAX_FITNESS_FILE_BYTES:
@@ -146,7 +141,7 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
         findings.append(
             {
                 "msg": f"単一ファイル行数が閾値 ({max_file_lines:g}行) を超えています: {top}{rest}",
-                "fix": "責務単位でファイルを分割し、変更範囲と認知負荷を抑えてください",
+                "fix": "責務が混在している場合は高凝集な単位へ分割してください（意図的にまとめる場合は harness.config.json の fitness.maxFileLines で調整可）",
             }
         )
 

@@ -297,7 +297,7 @@ class TestFitnessAndTelemetry(unittest.TestCase):
                         }
                     )
                 ),
-                "src/features/a/a.ts": "export const a = 1;\n",
+                "src/features/a/a.ts": "\n".join(f"export const a{i} = {i};" for i in range(7)),
                 "src/features/a/a.test.ts": "\n".join(f"// line {i}" for i in range(8)),
                 "src/features/b/b.ts": "export const b = 1;\n",
                 "src/features/c/c.ts": "export const c = 1;\n",
@@ -340,8 +340,21 @@ class TestFitnessAndTelemetry(unittest.TestCase):
             self.assertNotIn("ファイル数が閾値を超えています", res.stdout)
             self.assertNotIn("共有領域のファイル比率が高くなっています", res.stdout)
             self.assertNotIn("verify:full 昇格率が閾値を超えています", res.stdout)
-            # Test file line count is still checked
-            self.assertIn("src/features/a/a.test.ts (8行)", res.stdout)
+            # Test file line count is excluded while production file line count is still checked
+            self.assertNotIn("src/features/a/a.test.ts", res.stdout)
+            self.assertIn("src/features/a/a.ts (7行)", res.stdout)
+
+            # Default maxFileLines is 800 (a 500-line production file does not warn)
+            (root / "src/features/a/a.ts").write_text(
+                "\n".join(f"export const a{i} = {i};" for i in range(500)), encoding="utf-8"
+            )
+            write_json(
+                root / "harness.config.json",
+                base_config({"fitness": {"enabled": True}, "telemetry": {"enabled": False}}),
+            )
+            default_res = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
+            self.assertEqual(default_res.returncode, 0, default_res.stderr)
+            self.assertNotIn("単一ファイル行数が閾値", default_res.stdout)
         finally:
             cleanup_workspace(root)
 

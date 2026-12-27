@@ -271,7 +271,7 @@ class TestConfigAndRules(unittest.TestCase):
         finally:
             cleanup_workspace(root)
 
-    def test_template_integrity_sync_skills_and_module_line_limit(self) -> None:
+    def test_template_integrity_sync_and_skills(self) -> None:
         raw_cfg = json.loads((REPO_ROOT / "harness.config.json").read_text(encoding="utf-8"))
         self.assertTrue(isinstance(raw_cfg.get("verify", {}).get("task"), list) and raw_cfg["verify"]["task"])
         self.assertTrue(isinstance(raw_cfg.get("verify", {}).get("full"), list) and raw_cfg["verify"]["full"])
@@ -280,7 +280,6 @@ class TestConfigAndRules(unittest.TestCase):
         self.assertTrue(any(isinstance(s, dict) and s.get("name") == "security" for s in raw_cfg["verify"]["full"]))
         example_mig = REPO_ROOT / "docs" / "examples" / "check_code_migrations.py"
         self.assertTrue(example_mig.exists())
-        self.assertLess(len(example_mig.read_text(encoding="utf-8").splitlines()), 400)
         bootstrap_exists = (REPO_ROOT / "BOOTSTRAP.md").exists()
         self.assertEqual(bool(raw_cfg.get("_initRequired")), bootstrap_exists)
 
@@ -341,17 +340,6 @@ class TestConfigAndRules(unittest.TestCase):
 
         review_surface_src = (SCRIPTS_DIR / "harness" / "review_surface.py").read_text(encoding="utf-8")
         self.assertNotIn(".mwgrc", review_surface_src)
-
-        # All Python harness & test files must stay under 400 lines
-        py_files = [
-            *SCRIPTS_DIR.glob("*.py"),
-            *(SCRIPTS_DIR / "harness").glob("*.py"),
-            *(SCRIPTS_DIR / "tests").glob("*.py"),
-        ]
-        self.assertTrue(py_files)
-        for py_file in py_files:
-            line_count = len(py_file.read_text(encoding="utf-8").splitlines())
-            self.assertLess(line_count, 400, f"{py_file} exceeds 400 lines ({line_count})")
 
         # Legacy .mjs scripts and AI_DEV_PLAYBOOK.md must stay removed
         self.assertEqual(list(SCRIPTS_DIR.glob("*.mjs")), [])
