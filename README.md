@@ -42,6 +42,6 @@ git push -u origin main
 
 ## テンプレート保守・詳細ドキュメント
 - 動作前提: **POSIX 環境（Linux / macOS / WSL）＋ Python 3.9+（標準ライブラリのみ・Node.js 不要）**
-- 構成特徴: Goal + Check 型の薄い `AGENTS.md`・7ステージ抽象ハーネス（`scripts/harness/` モジュール分割）・`.harness/metrics.jsonl` 生テレメトリ・`.agents/skills/`（Core Skills 4本：`architecture-evolution` / `harness-evolution` / `independent-evaluate` / `web-ui-quality`）
+- 構成特徴: 最終目的と検証条件に基づく薄い `AGENTS.md`・7ステージ抽象ハーネス（`scripts/harness/` モジュール分割）・`.harness/metrics.jsonl` 生テレメトリ・`.agents/skills/`（Core Skills 4本：`architecture-evolution` / `harness-evolution` / `independent-evaluate` / `web-ui-quality`）
 - 設計思想・ファイル構成・ハーネス仕様・保守手順: [docs/TEMPLATE_GUIDE.md](docs/TEMPLATE_GUIDE.md)
 - ハーネス自己テスト実行: `python3 -m unittest discover -s scripts/tests -p "test_*.py" -v`

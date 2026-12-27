@@ -1,7 +1,7 @@
 <!-- INIT_REQUIRED -->
 # プロジェクト設定（Project Configuration）
 
-> 本ファイルはプロジェクト固有の確定設定を定義する。ラチェット原則に従い、制約強化方向の追加・調整は自律反映（Review Surface で可視化）できるが、技術スタック変更・制約緩和・CIゲート変更は `00` に従い「変更理由・影響範囲・ロールバック方針」を事前合意のうえ更新する。変更後は `python3 scripts/sync_ai_rules.py` で `AGENTS.md` へ同期する。
+> 本ファイルはプロジェクト固有の確定設定を定義する。制約の追加・強化は自律反映（Review Surface で可視化）できるが、技術スタック変更・制約緩和・CIゲート変更は `00` に従い「変更理由・影響範囲・戻し方」を事前合意のうえ更新する。変更後は `python3 scripts/sync_ai_rules.py` で `AGENTS.md` へ同期する。
 
 ## 環境・プロファイル・依存
 - **プロファイル（`web-ui` / `backend-api` / `cli-tool`、複合構成時は配列指定可）:** {{PROJECT_PROFILE}}
@@ -19,7 +19,7 @@
 - **編集禁止領域:** {{READONLY_PATHS}}
 
 ## Web標準・UIガードレール（`web-ui` のみ。`backend-api` / `cli-tool` は `該当なし`）
-- **Baselineターゲット:** {{BASELINE_TARGET}}
+- **対象ブラウザ対応基準（Web Platform Baseline 目標範囲）:** {{BASELINE_TARGET}}
 - **Web標準ガイド・監査ポリシー（任意オプトイン: Antigravity / Claude Code 等でプラグイン・Skill として導入。CLI 監査は任意、`不要時は 該当なし`）:** {{WEB_STANDARDS_TOOLING_AND_AUDIT}}
 - **UIガードレール（可視コントロールの生HTML禁止・トークン強制）:** {{UI_GUARDRAIL_LINTER_RULES}}
 - **外部アセット / CDN ポリシー（例: 外部CDN禁止・ローカル同梱のみ / 許可ドメイン限定）:** {{EXTERNAL_ASSET_CDN_POLICY}}
@@ -40,4 +40,4 @@
 - **事前承認が必要な操作:** {{PRE_APPROVAL_OPERATIONS}}
 - **許可ローカルDBコマンド:** {{ALLOWED_LOCAL_DB_COMMANDS}}
 - **Git運用:** {{GIT_POLICY}}
-- **エラー形式・設計方針（推奨デフォルト: 振る舞いを持たない型付きプレーンデータ＋純粋関数・不変更新、外部境界でのスキーマ検証、中核状態遷移は単一の更新入口へ集約）:** {{ERROR_FORMAT_AND_PROJECT_POLICY}}
+- **エラー形式・設計方針（推奨デフォルト: 振る舞いを持たない型付きデータ・純粋関数・薄い I/O 層の分離、不変更新、不正状態を型で表現不可能に、外部境界でスキーマ検証し内部は型を信頼、中核状態遷移は単一の更新入口へ集約）:** {{ERROR_FORMAT_AND_PROJECT_POLICY}}

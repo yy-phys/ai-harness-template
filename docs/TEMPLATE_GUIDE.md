@@ -4,19 +4,20 @@
 
 ---
 
-## 1. 設計思想と適用範囲（Sweet Spot）
+## 1. 設計思想と適用範囲
 
 - **マルチプロファイル適応（`web-ui` / `backend-api` / `cli-tool`・配列指定可）:** `harness.config.json` の `profile` で対象形態を宣言します（複合構成時は `["web-ui", "backend-api"]` のように非空配列も指定可）。画面・ブラウザ固有の品質基準は `web-ui-quality` Core Skill（段階的開示）へ分離しているため、非 UI 案件のコンテキストを汚さず、後日 UI を追加するときも `profile` 切替だけで全 UI 基準が即座に復活します（`DESIGN.md` のみ `web-ui` を含む時必須・非 UI 時削除可）。
-- **Goal + Check と薄い憲法（`AGENTS.md`）:** 細かな手順レシピを排し、不変条件・安全境界・検証上限（Over-Testing 抑止）・完了基準のみを `AGENTS.md` に凝縮します。
-- **ラチェット原則（最小の人間介在で育つ自律運用）:** 日常のスライス開発、非破壊リファクタリング、および**制約強化方向**のハーネス育成（Linter・`scripts/project-checks/*`・Project/Temporary Skill の追加改善）は事前停止なしで自律完遂します。人間の事前承認ゲートは Core Rules 変更・既存ガードの削除/緩和・テスト弱体化・不可逆操作に絞ります。
-- **Outside Validation（独立評価）と生データ起点:** 実装者の自己採点に頼らず、テスト/E2E/ハーネス結果・生スクリーンショット・実HTTP/CLI出力・`.harness/metrics.jsonl` という一次情報を根拠にします。大変更時は `.agents/skills/independent-evaluate/SKILL.md` で実装文脈を切り離して評価します。
+- **最終目的と検証条件に基づく薄い憲法（`AGENTS.md`）:** 細かな手順レシピを排し、不変条件・安全境界・過剰なテスト再実行の抑止・完了基準のみを `AGENTS.md` に凝縮します。人間の役割を実装詳細から**検証・決断・見切り**へ集中させ、判断が必要な場面では生根拠・案と代替案・中止/見切り案・戻し方を提示します。
+- **AI 実装前提の機能単位分割と型付きデータ／純粋関数の分離:** 継承や隠れた可変状態を抱えるクラス・無型マップの引き回しを避け、言語ネイティブの静的型検査を品質の第一選択にします。振る舞いを持たない型付きデータ・純粋関数・薄い I/O 層へ分け、外部境界でのみスキーマ検証して厳格な型へ変換します（内部は型を信頼）。
+- **制約の追加・強化は自律実行可、削除・緩和は人間承認必須:** 日常のスライス開発、非破壊リファクタリング、および**制約強化方向**のハーネス育成（Linter・`scripts/project-checks/*`・Project/Temporary Skill の追加改善）は事前停止なしで自律完遂します。人間の事前承認ゲートは Core Rules 変更・既存ガードの削除/緩和・テスト弱体化・不可逆操作に絞ります。
+- **客観的検証（テスト・ハーネス・実出力による判定）と生データ起点:** 実装者の自己採点に頼らず、テスト/E2E/ハーネス結果・生スクリーンショット・実HTTP/CLI出力・`.harness/metrics.jsonl` という一次情報を根拠にします。規定の起動基準を満たす変更時は `.agents/skills/independent-evaluate/SKILL.md` で実装文脈を切り離した独立評価を行います。
 - **完全 Node.js 非依存（Python 3.9+ 標準ライブラリのみ・POSIX 前提）:** コアハーネスは Linux / macOS / WSL 標準の `python3` のみで動作し、AI サンドボックスや非 JS スタックでも摩擦なく実行・自己テストできます。`web-ui` の実ブラウザ E2E も **Python Playwright（`pytest-playwright` + `axe-playwright-python`）** を標準推奨し、`modern-web-guidance` はエージェント環境側のプラグイン／Skill として**完全オプトイン**（CLI 監査も任意）としています。
 - **モジュール分割（`scripts/harness/`）と 400 行未満維持:** 旧単一スクリプト間の重複を解消し、CLI 入口・共通処理・設定検証・各ステージ・Review Surface をすべて 400 行未満に整理しています。
-- **ハーネスの代謝（昇格＋定期剪定 / Pruning）:** 再発する失敗は機械チェック（負の回帰テスト付き）へ昇格させ、モデル進化や構成変更で役目を終えたメモ・Temporary Skill・不要例外は `.agents/skills/harness-evolution/SKILL.md` で削り続けます。
+- **ハーネスの代謝（機械化昇格＋不要ルールの定期削除）:** 再発する失敗は機械チェック（負の回帰テスト付き）へ昇格させ、モデル進化や構成変更で役目を終えたメモ・Temporary Skill・不要例外は `.agents/skills/harness-evolution/SKILL.md` で削除し続けます。
 - **4つの設計軸:**
   1. **薄い汎用ハーネス＋Fail-Closed 設定検証:** 未知キー・型ミス・不正 `profile`・`{slice}` 欠落パターンを即時ブロックし、対象 0 件のステージは必ず `[SKIP]` とします。
-  2. **Review Surface 自動分離と多言語 `trace`:** 仕様・公開契約/DB・認可/設定/Skills（`harness-allow`）・仕様未変更の既存テスト書き換え（Oracle Drift：削除/書き換えのみ検知、純粋追記は除外）を自動分離します。`trace.enabled: true` で `SPEC.md` の `AC-01`... とテストの双方向網羅を機械保証します。
-  3. **非中央集権 Living Spec:** `docs/PRODUCT_SPEC.md` には Why・データ不変条件・横断業務ルールのみ記載し、画面/コマンド/スライス一覧の二重管理を排除します。
+  2. **Review Surface 自動分離と多言語 `trace`:** 仕様・公開契約/DB・認可/設定/Skills（`harness-allow`）・仕様変更なき既存テストの期待値弱体化・削除（純粋追記は除外）を自動分離します。`trace.enabled: true` で `SPEC.md` の `AC-01`... とテストの双方向網羅を機械保証します。
+  3. **コードと同居し常に最新化する機能仕様（`SPEC.md`）:** `docs/PRODUCT_SPEC.md` には目的・データ不変条件・横断業務ルールのみ記載し、画面/コマンド/スライス一覧の二重管理を排除します。
   4. **並列開発で衝突しないスライス構造:** 日常変更は対象スライス配下（または `boundary.slicePathPatterns`）で完結させます。
 - **動作前提:** **POSIX 環境（Linux / macOS / WSL）＋ Python 3.9+（標準ライブラリのみ）**
 
@@ -27,7 +28,7 @@
 | パス | 役割 | 保護区分 | 初期化後の扱い |
 | :--- | :--- | :--- | :--- |
 | `BOOTSTRAP.md` | 初回ヒアリング・プロファイル確定・土台構築手順 | 導入用 | ステップ2完了時に削除 |
-| `.ai-rules/00-core-immutable.md` | 全形態共通のコア規約（普遍原則・ラチェット・検証マトリクス） | **Core Rules**（ロック） | 原則不変 |
+| `.ai-rules/00-core-immutable.md` | 全形態共通のコア規約（不変条件・自律/停止決定表・検証下限） | **Core Rules**（ロック） | 原則不変 |
 | `.ai-rules/10-project-config.md` | プロジェクト固有設定（`profile`・スタック・境界・検証コマンド） | **Project Config**（合意・強化） | 構成変更時に更新 → `AGENTS.md` 同期 |
 | `.ai-rules/20-project-mutable.md` | AI自律学習メモ（上限50行・完了ゲート連携） | **Mutable** | 知見獲得時に更新 → `AGENTS.md` 同期 |
 | `AGENTS.md` | `.ai-rules/{00,10,20}` から自動生成される規範 | 自動生成物 | `python3 scripts/sync_ai_rules.py` で同期 |
@@ -35,8 +36,8 @@
 | `docs/examples/check_code_migrations.py` | ORM コード系マイグレーション破壊的操作検査の `customChecks` 雛形（標準ライブラリのみ） | 任意雛形 | 必要時 `scripts/project-checks/` へコピー |
 | `DESIGN.md` | UI の視覚言語 7 セクション（`web-ui` のみ必須） | デザイン規範 | `backend-api` / `cli-tool` では削除 |
 | `.agents/skills/architecture-evolution/SKILL.md` | 規模変化・`fitness` 警告時のアーキテクチャ段階最適化（Core Skill） | **Core Rules**（ロック） | 原則固定 |
-| `.agents/skills/harness-evolution/SKILL.md` | 生テレメトリ・学習メモからの自律昇格と剪定（Core Skill） | **Core Rules**（ロック） | 原則固定 |
-| `.agents/skills/independent-evaluate/SKILL.md` | プロファイル対応の独立評価・UI Second Round（Core Skill） | **Core Rules**（ロック） | 原則固定 |
+| `.agents/skills/harness-evolution/SKILL.md` | 生テレメトリ・学習メモからの自律昇格と不要ルールの定期削除（Core Skill） | **Core Rules**（ロック） | 原則固定 |
+| `.agents/skills/independent-evaluate/SKILL.md` | プロファイル対応の独立評価・視覚品質の2周目点検（Core Skill） | **Core Rules**（ロック） | 原則固定 |
 | `.agents/skills/web-ui-quality/SKILL.md` | `web-ui` 品質基準・Python Playwright・非UIからの昇格手順（Core Skill） | **Core Rules**（ロック） | 原則固定（非UI時も常駐・コスト極小） |
 | `.agents/skills/<custom>/SKILL.md` | Project（成長）/ Temporary（卒業削除前提）Skills | Project / Temporary | 必要に応じて追加・統合・削除 |
 | `harness.config.json` | `profile`・境界・SDD・`trace`・`migrationSafety`・`fitness`・`telemetry`・`verify` 定義 | **Project Config**（合意・強化） | 構成変更・段階拡張時に更新 |
@@ -48,7 +49,7 @@
 | `scripts/verify_full.py` | `verify.full` 単一プロセス直列ランナー | **Core Rules**（ロック） | 原則不変 |
 | `scripts/harness/*` | 共通モジュール（`common`, `config`, `protected_paths`, `stages_core`, `stages_audit`, `stage_fitness`, `review_surface`） | **Core Rules**（ロック） | 原則不変 |
 | `scripts/tests/*` | ゼロ依存 `unittest` 自己テスト（各 < 400行） | **Core Rules**（ロック） | 原則不変 |
-| `.githooks/pre-commit` | Core Rules ロック・未ステージ設定検査・`check_harness.py` 実行（`protected_paths.py` SSOT 参照） | **Core Rules**（ロック） | 原則不変 |
+| `.githooks/pre-commit` | Core Rules ロック・未ステージ設定検査・`check_harness.py` 実行（`protected_paths.py` を単一の正本として参照） | **Core Rules**（ロック） | 原則不変 |
 | `.github/workflows/harness-guard.yml` | ハーネス自己テスト・Core ステージ検証・`fitness` Summary・PR 保護＆Review Surface | **Core Rules**（ロック） | 原則不変 |
 | `.github/workflows/ci.yml` | Gitleaks・プロジェクト足場検知・`verify:full` | **Project Config**（合意） | 構成変更時に更新 |
 | `.github/CODEOWNERS` | Core Rules・CI・Project Config の人間レビュー必須化ひな形 | 任意設定 | 利用時に置換・コメント解除 |
@@ -69,7 +70,7 @@
 
 ## 4. 検証ランナーと `harness.config.json` サンプル
 
-日常タスクの完了検証は **`python3 scripts/verify_task.py --changed`** を標準の唯一の入口とします（共有領域・認証・DB・設定変更時は自動で `verify:full` へ昇格）。Askama / Rails / Django 等の非 colocated ファイルは `boundary.slicePathPatterns` でスライスへ紐づけられます。
+日常タスクの完了検証は **`python3 scripts/verify_task.py --changed`** を標準の唯一の入口とします（共有領域・認証・DB・設定変更時は自動で `verify:full` へ昇格）。Askama / Rails / Django 等のスライス外に分散配置されたファイルは `boundary.slicePathPatterns` でスライスへ紐づけられます。
 
 ```bash
 python3 scripts/verify_task.py --changed

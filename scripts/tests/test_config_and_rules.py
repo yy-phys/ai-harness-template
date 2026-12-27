@@ -301,12 +301,39 @@ class TestConfigAndRules(unittest.TestCase):
         self.assertNotIn("INIT_REQUIRED", guard_text)
         self.assertIsNone(re.search(r"\{\{[A-Z0-9_]+\}\}", guard_text))
 
-        doc_core = _extract_backticks_on_line(
-            REPO_ROOT / ".ai-rules" / "00-core-immutable.md",
-            r"対象:.*\.ai-rules/00-core-immutable\.md",
-            {"AGENTS.md"},
+        core_doc_path = REPO_ROOT / ".ai-rules" / "00-core-immutable.md"
+        core_doc_text = core_doc_path.read_text(encoding="utf-8")
+        self.assertIn("scripts/harness/protected_paths.py", core_doc_text)
+        self.assertLessEqual(
+            len(core_doc_text.encode("utf-8")),
+            9000,
+            "00-core-immutable.md exceeds 9000 bytes budget",
         )
-        self.assertEqual(doc_core, expected_core)
+        # Guard against reintroducing ambiguous abbreviations / jargon into Core Rules and Core Skills
+        banned_terms = (
+            r"\bVSA\b",
+            r"\bDOP\b",
+            r"Goal \+ Check",
+            r"Outside Validation",
+            r"Outside Judge",
+            r"Oracle Drift",
+            r"Living Spec",
+            r"ラチェット原則",
+            r"Fresh Boot",
+            r"UI Second Round",
+            r"Over-Testing",
+            r"AI Slop",
+        )
+        for doc_path in (
+            core_doc_path,
+            *(
+                REPO_ROOT / ".agents" / "skills" / name / "SKILL.md"
+                for name in ("architecture-evolution", "harness-evolution", "independent-evaluate", "web-ui-quality")
+            ),
+        ):
+            doc_text = doc_path.read_text(encoding="utf-8")
+            for term in banned_terms:
+                self.assertIsNone(re.search(term, doc_text), f"Ambiguous term {term!r} found in {doc_path}")
 
         gitattrs = (REPO_ROOT / ".gitattributes").read_text(encoding="utf-8")
         self.assertNotIn(".mjs", gitattrs)

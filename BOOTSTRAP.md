@@ -19,7 +19,7 @@
 - **プロファイル（`profile`）と技術スタック・ディレクトリ構成:**
   - `web-ui` / `backend-api` / `cli-tool` のいずれか（複合構成時は配列指定可。例: `["web-ui", "backend-api"]`）を確定し、要件起点で最適な構成（必要時のみ代替1案）を提示して合意を得る。
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
-  - ディレクトリ・境界・設計方針・言語ネイティブ強制機構（スライス配置先〔単一 `boundary.sliceDir`、複数 `boundary.sliceDirs`、または MVC/SSR 等の非 colocated ファイル向け `boundary.slicePathPatterns`〕、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ。境界分離や静的品質は**採用言語のネイティブ機構・Linter**を第一選択とする）。
+  - ディレクトリ・境界・設計方針・言語ネイティブ強制機構（スライス配置先〔単一 `boundary.sliceDir`、複数 `boundary.sliceDirs`、または MVC/SSR 等のスライス外に分散配置されたファイル向け `boundary.slicePathPatterns`〕、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ。設計は **振る舞いを持たない型付きデータ・純粋関数・薄い I/O 層の分離（不変更新・外部境界スキーマ検証）**、静的型検査・境界分離・静的品質は**採用言語のネイティブ機構・Linter**を第一選択とする）。
   - 認可・テナント境界ガード（単一ユーザー／認証なしでは `該当なし`。RBAC・認証必須・マルチテナントでは入口ラッパー＋負の回帰テスト付き検査を初期構築対象に含める）。
   - **UI・デザイン方針（`profile: "web-ui"` のみ。非 UI は `該当なし`）:** `.agents/skills/web-ui-quality/SKILL.md` を参照し、`DESIGN.md` は特段の指定がなければ `https://github.com/voltagent/awesome-design-md` から具体的なリファレンス候補（1〜2案）を提案して合意する。`modern-web-guidance` は Antigravity / Claude Code 等の環境側プラグイン／Skill としての**任意オプトイン**を標準とする（CLI 監査も任意）。
   - テスト・外部境界 E2E 構成（採用スタックの命名に合わせる `sdd.unitTestRegex` / `sdd.e2eTestRegex`〔別ルート分離時は `sdd.unitTestDir` / `sdd.e2eTestDir`〕、`sdd.e2eExemptSlices`、`trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨〕、プロファイル別の E2E ツール）：
@@ -38,8 +38,8 @@
 3. **`.github/workflows/ci.yml`:** `# INIT_REQUIRED` を削除し、全 `{{...}}` を確定値へ置換する。
 4. **`docs/PRODUCT_SPEC.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` をプロダクト概要で埋める（技術規約は書かない）。
 5. **`DESIGN.md`:**
-   - `web-ui`: `<!-- INIT_REQUIRED -->` が残っている場合、`awesome-design-md` 選定結果等を反映した7セクションで埋める（持ち込み `DESIGN.md` は自アプリ向け調整のみ）。
-   - `backend-api` / `cli-tool`: **`DESIGN.md` を削除する**（`.agents/skills/web-ui-quality/SKILL.md` は将来の UI 追加・昇格に備えて Core Skill としてそのまま残す）。
+   - `profile` に `web-ui` を含む場合: `<!-- INIT_REQUIRED -->` が残っていれば、`awesome-design-md` 選定結果等を反映した7セクションで埋める（持ち込み `DESIGN.md` は自アプリ向け調整のみ）。
+   - `profile` に `web-ui` を含まない場合（`backend-api` / `cli-tool` のみ）: **`DESIGN.md` を削除する**（`.agents/skills/web-ui-quality/SKILL.md` は将来の UI 追加・昇格に備えて Core Skill としてそのまま残す）。
 6. **`README.md`:** `<!-- INIT_REQUIRED -->` が残っている場合のみ、対象アプリ／ツール向けの説明書初版（概要・技術スタック・起動/実行/検証コマンド）へ書き換える。
 
 続けて基盤初期化を順に実行する：
@@ -51,20 +51,20 @@
 ---
 
 ## ステップ3: アプリ土台スキャフォールディング（連続実行）
-1. **土台初期化・境界構成・疎通入口・環境変数ひな形:** 選定言語のネイティブ機構で境界と静的品質を強制できる土台を作る。スライス追加のたびに合成層本体へ編集が集中しないよう、規約自動発見（ファイルベースルーティング等）を優先し、ない場合もルート・ナビ・API/コマンド登録は薄いレジストリ配列へ分離する。`web-ui` / `backend-api` は **`GET /healthz`（`200 OK`）** を標準実装し、環境変数使用時は `.env.example` を用意する。
+1. **土台初期化・境界構成・疎通入口・環境変数ひな形:** AI 実装前提で、選定言語のネイティブ機構により静的型検査・境界・静的品質を機械強制できる土台を作る。スライス追加のたびに合成層本体へ編集が集中しないよう、規約自動発見（ファイルベースルーティング等）を優先し、ない場合もルート・ナビ・API/コマンド登録は薄いレジストリ配列へ分離する。`web-ui` / `backend-api` は **`GET /healthz`（`200 OK`）** を標準実装し、環境変数使用時は `.env.example` を用意する。
 2. **標準スクリプト・単一ランナー登録:** `Makefile` / `justfile` / 採用スタック標準ランナーへ `sync:ai-rules`、`check:harness`、`verify:task`（`python3 scripts/verify_task.py`）、`verify:full`（`python3 scripts/verify_full.py`）、E2E 実行コマンドを登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる。
 3. **現場拡張チェック・負の回帰テスト・結合テスト基盤:**
    - コンパイラ／標準 Linter が見ない層に `scripts/project-checks/*.py`（または採用言語ネイティブ）を追加して `customChecks` へ登録する場合は、**最小の単体テスト（1〜2件）**を併設する。境界分離・認可・テスト衛生を委譲したネイティブ Linter 設定にも、意図的違反フィクスチャを失敗させる**負の回帰テスト（1〜2件）**を併設する。
    - DB・API・認証を持つ場合は内部モックなしの実DB結合テスト共通基盤を用意する。コード系 ORM マイグレーション採用時は言語ネイティブ機構または `scripts/project-checks/*` で破壊的操作を検知する（雛形: `docs/examples/check_code_migrations.py` をコピーして `customChecks` へ登録可）。
 4. **プロファイル別 E2E 共通基盤と初期スモーク:**
-   - **`web-ui`:** `.agents/skills/web-ui-quality/SKILL.md` に準拠（推奨: `pytest` + `pytest-playwright` + `axe-playwright-python`）。エラー監視・実行時 a11y 監査・状態独立・`/healthz` 待機起動ラッパー・Desktop/Mobile 初期スモーク・基礎セキュリティヘッダ検証を組み込み、スクショ補助（例: `scripts/capture_screenshots.py`、マルチテーマ時は全テーマ指定）を用意する。
+   - **`web-ui`:** `.agents/skills/web-ui-quality/SKILL.md` に準拠（推奨: `pytest` + `pytest-playwright` + `axe-playwright-python`）。エラー監視・実行時アクセシビリティ監査・状態独立・`/healthz` 待機起動ラッパー・Desktop/Mobile 初期スモーク・基礎セキュリティヘッダ検証を組み込み、スクショ補助（例: `scripts/capture_screenshots.py`、マルチテーマ時は全テーマ指定）を用意する。
    - **`backend-api`:** 実起動サーバ＋実DBに対する HTTP/RPC スモーク（`/healthz`・主要エラー形式・基礎セキュリティヘッダ）と状態独立な実行設定を用意する。
    - **`cli-tool`:** 実プロセス実行スモーク（`--help`・主要サブコマンド正常系・不正引数時の非0終了コードと stderr）を用意する（ライブラリ等で E2E 不要時はスキップ）。
-5. **最終同期と初回検証:** `README.md` の起動・実行・検証コマンドを実コマンドへ同期し、踏んだ罠があれば `.ai-rules/20-project-mutable.md` へ記録して `python3 scripts/sync_ai_rules.py` を実行。`python3 scripts/verify_full.py` の全通過と、**テスト用環境変数なしの素起動／素実行（Fresh Boot/Run Smoke）**を確認する。
+5. **最終同期と初回検証:** `README.md` の起動・実行・検証コマンドを実コマンドへ同期し、踏んだ罠があれば `.ai-rules/20-project-mutable.md` へ記録して `python3 scripts/sync_ai_rules.py` を実行。`python3 scripts/verify_full.py` の全通過と、**テスト用環境変数なしの素起動・素実行確認**を行う。
 
 ---
 
 ## ステップ4: 完了報告と初回コミット案内
-- 確定したプロファイル・設計概要・更新/生成/削除ファイル一覧・起動/実行方法・全検証結果（`check_harness`・自己テスト・`verify_full`・Fresh Boot/Run Smoke）を報告する。
+- 確定したプロファイル・設計概要・更新/生成/削除ファイル一覧・起動/実行方法・全検証結果（`check_harness`・自己テスト・`verify_full`・テスト用環境変数なしの素起動・素実行確認）を報告する。
 - 人間へ差分確認と初回コミット（`git add -A && git commit -m "chore: bootstrap and scaffold project"`）を促して停止し、GitHub Rulesets（ブランチ保護）および `.github/CODEOWNERS` 有効化（詳細は `docs/TEMPLATE_GUIDE.md` 第6章）を案内する。
 - 以降は生成された `AGENTS.md` と `.agents/skills/` に従って開発を進める。
