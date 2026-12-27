@@ -71,9 +71,11 @@ def collect_changed_files(root: Path, base_ref: str | None) -> tuple[list[str], 
     return sorted(files), modified_tracked, used_head_fallback
 
 
-def has_existing_test_weakening(root: Path, rel_file: str, base_ref: str | None, used_head_fallback: bool) -> bool:
+def inspect_existing_test_change(
+    root: Path, rel_file: str, base_ref: str | None, used_head_fallback: bool
+) -> dict[str, Any] | None:
     if not (root / rel_file).exists():
-        return True
+        return {"deleted": True, "added": 0, "removed": 0}
     diff_cmds: list[list[str]] = []
     if base_ref:
         diff_cmds.append(["diff", "-U0", f"{base_ref}...HEAD", "--", rel_file])
@@ -83,6 +85,8 @@ def has_existing_test_weakening(root: Path, rel_file: str, base_ref: str | None,
         diff_cmds.append(["diff", "-U0", "--", rel_file])
         diff_cmds.append(["diff", "--cached", "-U0", "--", rel_file])
 
+    added = 0
+    removed = 0
     for diff_args in diff_cmds:
         proc = subprocess.run(
             ["git", "-c", "core.quotepath=false", *diff_args],
@@ -91,7 +95,7 @@ def has_existing_test_weakening(root: Path, rel_file: str, base_ref: str | None,
             text=True,
         )
         if proc.returncode != 0:
-            return True
+            return {"deleted": False, "added": 0, "removed": 0, "unknown": True}
         in_hunk = False
         for line in proc.stdout.splitlines():
             if line.startswith("diff --git "):
@@ -100,9 +104,15 @@ def has_existing_test_weakening(root: Path, rel_file: str, base_ref: str | None,
             if line.startswith("@@"):
                 in_hunk = True
                 continue
-            if in_hunk and line.startswith("-"):
-                return True
-    return False
+            if not in_hunk:
+                continue
+            if line.startswith("+") and not line.startswith("+++"):
+                added += 1
+            elif line.startswith("-") and not line.startswith("---"):
+                removed += 1
+    if removed > 0:
+        return {"deleted": False, "added": added, "removed": removed}
+    return None
 
 
 def get_configured_trigger_paths(config: dict[str, Any]) -> list[str]:
@@ -261,7 +271,7 @@ def print_review_surface(
     contracts: list[str] = []
     auth_guards: list[str] = []
     shared_deps: list[str] = []
-    spec_less_tests: list[str] = []
+    spec_less_tests: list[tuple[str, str]] = []
     internal_count = 0
 
     for f in changed_files:
@@ -276,7 +286,7 @@ def print_review_surface(
         is_auth_guard = AUTH_PATH_RE.search(f) is not None or is_harness_meta_path(f)
         is_shared_dep = any(_matches_prefix(f, p) for p in shared_dep_paths)
 
-        is_existing_test_edit = False
+        existing_test_suffix: str | None = None
         if f in modified_tracked and (unit_re.search(base) or e2e_re.search(base)):
             synced_with_spec = product_spec in changed_set
             if not synced_with_spec and slice_prefixes:
@@ -289,8 +299,15 @@ def print_review_surface(
                     seg = match_slice_from_patterns(f, compiled_patterns)
                 if seg and any(f"{sp}{seg}/{spec_name}" in changed_set for sp in slice_prefixes):
                     synced_with_spec = True
-            if not synced_with_spec and has_existing_test_weakening(root, f, base_ref, used_head_fallback):
-                is_existing_test_edit = True
+            if not synced_with_spec:
+                change_info = inspect_existing_test_change(root, f, base_ref, used_head_fallback)
+                if change_info is not None:
+                    if change_info.get("deleted"):
+                        existing_test_suffix = "(deleted)"
+                    elif change_info.get("unknown"):
+                        existing_test_suffix = ""
+                    else:
+                        existing_test_suffix = f"(+{change_info['added']}/-{change_info['removed']})"
 
         if is_spec:
             specs.append(f)
@@ -300,24 +317,25 @@ def print_review_surface(
             auth_guards.append(f)
         elif is_shared_dep:
             shared_deps.append(f)
-        elif is_existing_test_edit:
-            spec_less_tests.append(f)
+        elif existing_test_suffix is not None:
+            spec_less_tests.append((f, existing_test_suffix))
         else:
             internal_count += 1
 
     fmt = lambda items: ", ".join(items) if items else "なし"
+    fmt_tests = lambda items: ", ".join(f"{f} {suf}" if suf else f for f, suf in items)
     print("[verify:task] Review Surface (人間レビュー優先面 / 機械検証面):")
     print(f"  - 仕様・Why ({len(specs)}): {fmt(specs)}")
     print(f"  - 公開契約・DB変更 ({len(contracts)}): {fmt(contracts)}")
     print(f"  - 認可・ガード・ルール ({len(auth_guards)}): {fmt(auth_guards)}")
     print(f"  - 共有領域・依存・構成 ({len(shared_deps)}): {fmt(shared_deps)}")
-    drift_label = f"[要確認] {', '.join(spec_less_tests)}" if spec_less_tests else "なし"
-    print(f"  - 仕様未変更の既存テスト変更 ({len(spec_less_tests)}): {drift_label}")
+    drift_label = f"[要確認] {fmt_tests(spec_less_tests)}" if spec_less_tests else "なし"
+    print(f"  - 仕様未変更の既存テスト変更（弱体化がないか確認） ({len(spec_less_tests)}): {drift_label}")
     print(f"  - スライス内部実装・新規/同期テスト: {internal_count} ファイル（ハーネス＋自動テストで検証）")
 
     if not github_summary:
         return
-    for f in spec_less_tests:
+    for f, _ in spec_less_tests:
         print(
             f"::warning file={f}::Existing test modified or deleted without corresponding {spec_name} change. "
             "Verify assertions were not weakened."
@@ -345,6 +363,11 @@ def print_review_surface(
                 allow_adds += sum(1 for ln in proc.stdout.splitlines() if ALLOW_ADD_RE.search(ln))
 
     md_list = lambda items, empty="_No changes_": "\n".join(f"- `{f}`" for f in items) if items else empty
+    md_test_list = (
+        "\n".join(f"- `{f}` {suf}" if suf else f"- `{f}`" for f, suf in spec_less_tests)
+        if spec_less_tests
+        else "_None_"
+    )
     md = "\n".join(
         [
             "### Human Review Surface (AI-Driven PR Triage)",
@@ -362,7 +385,7 @@ def print_review_surface(
             md_list(shared_deps),
             "",
             "#### 5. Existing Tests Modified/Deleted Without Spec Change",
-            md_list(spec_less_tests, "_None_"),
+            md_test_list,
             "",
             "#### 6. Machine-Verified Slice Internals & New/Synced Tests",
             f"- **{internal_count}** file(s) covered by `check:harness` + `verify:full`",

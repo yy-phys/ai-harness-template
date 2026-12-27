@@ -269,7 +269,12 @@ def main() -> int:
                 f"ステップ '{name}' に未置換のプレースホルダが残っています: {cmd_text}",
                 "harness.config.json の verify.task を実コマンドへ置換してください（不要なステップは null）",
             )
-        skip_reason = should_skip_step_for_env(step, cmd_text)
+        if isinstance(step, dict) and isinstance(step.get("probeCmd"), str) and PLACEHOLDER_RE.search(step["probeCmd"]):
+            return _fail(
+                f"ステップ '{name}' の probeCmd に未置換のプレースホルダが残っています: {step['probeCmd']}",
+                "harness.config.json の verify.task の probeCmd を実コマンドへ置換してください（不要時は null または削除）",
+            )
+        skip_reason = should_skip_step_for_env(step, cmd_text, root)
         if skip_reason:
             print(f"[SKIP] {name} ({skip_reason})")
             continue

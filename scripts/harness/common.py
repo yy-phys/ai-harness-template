@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -68,12 +69,30 @@ def is_ci_env() -> bool:
     return os.environ.get("CI", "").strip().lower() in ("1", "true", "yes")
 
 
-def should_skip_step_for_env(step: object, cmd_text: str) -> str | None:
+def should_skip_step_for_env(step: object, cmd_text: str, root: Path | None = None) -> str | None:
     if not isinstance(step, dict) or is_ci_env():
         return None
     if step.get("ciOnly") is True:
         return "ciOnly"
     if step.get("optionalInLocal") is True:
+        probe_cmd = step.get("probeCmd")
+        if is_configured(probe_cmd):
+            env = dict(os.environ)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            try:
+                proc = subprocess.run(
+                    str(probe_cmd).strip(),
+                    cwd=str(root) if root is not None else None,
+                    shell=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    env=env,
+                )
+            except OSError:
+                return "optionalInLocal: probeCmd 失敗"
+            if proc.returncode != 0:
+                return "optionalInLocal: probeCmd 失敗"
+            return None
         try:
             tokens = shlex.split(cmd_text)
         except ValueError:

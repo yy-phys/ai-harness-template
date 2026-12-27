@@ -301,7 +301,10 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
         recent_changed = [
             e
             for e in entries
-            if e.get("tool") == "verify-task" and e.get("mode") == "changed" and not _is_harness_only_escalation(e)
+            if e.get("tool") == "verify-task"
+            and e.get("mode") == "changed"
+            and e.get("ok") is True
+            and not _is_harness_only_escalation(e)
         ][-10:]
         if len(recent_changed) >= min_tel_runs:
             escalated = [e for e in recent_changed if e.get("escalated") is True]
@@ -326,7 +329,8 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
         recent_verify = [
             e
             for e in entries
-            if e.get("tool") == "verify-task" or (e.get("tool") == "verify-full" and e.get("escalatedFromTask") is not True)
+            if e.get("ok") is True
+            and (e.get("tool") == "verify-task" or (e.get("tool") == "verify-full" and e.get("escalatedFromTask") is not True))
         ][-10:]
         if len(recent_verify) >= min_tel_runs:
             direct_full = sum(1 for e in recent_verify if e.get("tool") == "verify-full")

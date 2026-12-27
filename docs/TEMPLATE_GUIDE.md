@@ -63,7 +63,7 @@
 3. **`trace`（`trace.enabled: true` 時）:** 各スライス `SPEC.md` の `AC-01`... とテストファイルの双方向網羅突合（未検証 AC・孤児 AC 参照を検出。1テスト複数 AC・複数テスト同一 AC も可。`trace.extraTestDirs` 設定時は複数スライス横断テストからの `<slice>:AC-01` / `<slice>/AC-01` 明示参照およびプロジェクト内一意 ID 参照も計上）
 4. **`migration-safety`:** SQL マイグレーションの破壊的 DDL・`DEFAULT` なし `NOT NULL` カラム追加に加え、Git 管理下の確定済み SQL ファイルの改変・削除をブロック（`migrationSafety.checkImmutability` 既定 `true`、改変のみ先頭5行以内の `-- harness-allow: <5文字以上の理由>` で例外可）
 5. **`allow`:** 全ソース（スライス・共有領域・`appDir`・テストDir・`fitness.extraDirs`・`boundary.slicePathPatterns`、`.sql` と非ソース除外）のコメント形式 `harness-allow` を走査し、理由5文字未満ブロック・有効例外一覧・`allowCount` 反映
-6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** スライス数・スライス内ファイル数（テストファイル除外）・単一ファイル行数（既定 800 行、テストファイル除外、`appDir`・`extraDirs`・`slicePathPatterns` 含む）・共有領域比率（テストファイル除外）・`.harness/metrics.jsonl`（遅延・昇格率〔ハーネス構成変更のみの昇格を除外〕・直接 `verify:full` 実行比率〔既定 `maxDirectFullRate: 0.8`〕・ツール別窓＋3段階回復減衰〔既定 `failureRecoveryPasses: 2`、回復中 `[INFO]` 表示〕付き同一失敗反復）・Git ホットスポット（`sliceDirs`＋`slicePathPatterns`）・`20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）
+6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** スライス数・スライス内ファイル数（テストファイル除外）・単一ファイル行数（既定 800 行、テストファイル除外、`appDir`・`extraDirs`・`slicePathPatterns` 含む）・共有領域比率（テストファイル除外）・`.harness/metrics.jsonl`（遅延・昇格率〔成功完了ラン `ok: true` のみ・ハーネス構成変更のみの昇格を除外〕・直接 `verify:full` 実行比率〔成功完了ラン `ok: true` のみ・既定 `maxDirectFullRate: 0.8`〕・ツール別窓＋3段階回復減衰〔既定 `failureRecoveryPasses: 2`、回復中 `[INFO]` 表示〕付き同一失敗反復）・Git ホットスポット（`sliceDirs`＋`slicePathPatterns`）・`20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）
 7. **`custom`:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。境界分離・認可・テスト衛生を担うネイティブ Linter ルールと合わせ、サイレント劣化を防ぐ**負の回帰テスト（1〜2件）**を併設する
 
 ---
@@ -173,7 +173,7 @@ python3 scripts/verify_full.py
 }
 ```
 
-> `security` スロットが不要な構成では `null` を設定すると自動で `[SKIP]` されます。ローカル環境で未導入だが CI では必須にしたい監査ツールには、`null` ではなく `"optionalInLocal": true`（未導入時のみローカル `[SKIP]`）または `"ciOnly": true`（CI 環境のみ実行）を指定できます。SQL ではなくコード系 ORM マイグレーション（Alembic / Django / Rails / Prisma / TypeORM 等）を採用する場合は、`docs/examples/check_code_migrations.py` を `scripts/project-checks/` へコピーして `customChecks` へ登録できます（最小の単体テスト併設を推奨）。
+> `security` スロットが不要な構成では `null` を設定すると自動で `[SKIP]` されます。ローカル環境で未導入だが CI では必須にしたい監査ツールには、`null` ではなく `"optionalInLocal": true`（未導入時のみローカル `[SKIP]`）または `"ciOnly": true`（CI 環境のみ実行）を指定できます。ラッパーコマンド経由で先頭バイナリの有無だけでは判定できない場合は、`"optionalInLocal": true` に副作用のない確認コマンド `"probeCmd"`（終了コード `0` のとき実行、非 `0` 時はローカル `[SKIP]`）を任意で併用できます。SQL ではなくコード系 ORM マイグレーション（Alembic / Django / Rails / Prisma / TypeORM 等）を採用する場合は、`docs/examples/check_code_migrations.py` を `scripts/project-checks/` へコピーして `customChecks` へ登録できます（最小の単体テスト併設を推奨）。
 
 ---
 
@@ -201,5 +201,5 @@ python3 scripts/verify_full.py
    ```bash
    git add -A && ALLOW_IMMUTABLE_EDIT=1 git commit -m "<commit message>"
    ```
-3. **GitHub ブランチ保護（推奨）:** `main` の Rulesets で Required status checks に `Secret Scan (Gitleaks)`・`Harness Guard & Core Protection`・`Full Verification (verify:full)` を登録し、必要に応じて `.github/CODEOWNERS` と併用してください。
+3. **GitHub ブランチ保護・PR 運用を行う場合（任意）:** 個人開発で `main` 直コミット運用を行う場合は不要です。GitHub PR 運用を行う場合のみ、`main` の Rulesets で Required status checks に `Secret Scan (Gitleaks)`・`Harness Guard & Core Protection`・`Full Verification (verify:full)` を登録し、必要に応じて `.github/CODEOWNERS` と併用してください。
 4. **Gitleaks 誤検知時:** ダミー値行へ `gitleaks:allow` を付与するか `.gitleaksignore` でフィンガープリントのみ除外してください。

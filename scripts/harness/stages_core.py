@@ -144,7 +144,7 @@ def check_sdd(root: Path, config: dict[str, Any]) -> dict[str, Any]:
                 violations.append(
                     {
                         "msg": f"{rel_dir}/{spec_name} が上限 {int(max_lines)} 行を超えています ({lines} 行)",
-                        "fix": "Living Spec を20〜30行程度へ簡潔に整理するか、責務過多ならスライス分割を検討してください",
+                        "fix": f"各スライスの仕様書（{spec_name}）を20〜30行程度へ簡潔に整理するか、責務過多ならスライス分割を検討してください",
                     }
                 )
 

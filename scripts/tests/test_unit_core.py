@@ -174,11 +174,36 @@ class TestUnitCore(unittest.TestCase):
             self.assertIn("definitely-missing-harness-bin-xyz", skip_missing or "")
             self.assertIsNone(should_skip_step_for_env({"optionalInLocal": True}, "python3 --version"))
             self.assertIsNone(should_skip_step_for_env({"optionalInLocal": True}, "test -z ''"))
+            probe_fail = should_skip_step_for_env(
+                {
+                    "optionalInLocal": True,
+                    "probeCmd": f"{sys.executable} -c \"raise SystemExit(1)\"",
+                },
+                "python3 --version",
+            )
+            self.assertEqual(probe_fail, "optionalInLocal: probeCmd 失敗")
+            probe_ok = should_skip_step_for_env(
+                {
+                    "optionalInLocal": True,
+                    "probeCmd": f"{sys.executable} -c \"raise SystemExit(0)\"",
+                },
+                "definitely-missing-harness-bin-xyz",
+            )
+            self.assertIsNone(probe_ok)
 
         with patch.dict(os.environ, {"CI": "true"}, clear=False):
             self.assertIsNone(should_skip_step_for_env({"ciOnly": True}, "echo hi"))
             self.assertIsNone(
                 should_skip_step_for_env({"optionalInLocal": True}, "definitely-missing-harness-bin-xyz")
+            )
+            self.assertIsNone(
+                should_skip_step_for_env(
+                    {
+                        "optionalInLocal": True,
+                        "probeCmd": f"{sys.executable} -c \"raise SystemExit(1)\"",
+                    },
+                    "python3 --version",
+                )
             )
 
 

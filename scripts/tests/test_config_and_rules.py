@@ -275,11 +275,6 @@ class TestConfigAndRules(unittest.TestCase):
         raw_cfg = json.loads((REPO_ROOT / "harness.config.json").read_text(encoding="utf-8"))
         self.assertTrue(isinstance(raw_cfg.get("verify", {}).get("task"), list) and raw_cfg["verify"]["task"])
         self.assertTrue(isinstance(raw_cfg.get("verify", {}).get("full"), list) and raw_cfg["verify"]["full"])
-        e2e_slice = next(s for s in raw_cfg["verify"]["task"] if isinstance(s, dict) and s.get("name") == "e2e-slice")
-        self.assertTrue(e2e_slice.get("skipIfE2eExempt"))
-        self.assertTrue(any(isinstance(s, dict) and s.get("name") == "security" for s in raw_cfg["verify"]["full"]))
-        example_mig = REPO_ROOT / "docs" / "examples" / "check_code_migrations.py"
-        self.assertTrue(example_mig.exists())
         bootstrap_exists = (REPO_ROOT / "BOOTSTRAP.md").exists()
         self.assertEqual(bool(raw_cfg.get("_initRequired")), bootstrap_exists)
 
@@ -329,7 +324,13 @@ class TestConfigAndRules(unittest.TestCase):
                 REPO_ROOT / ".agents" / "skills" / name / "SKILL.md"
                 for name in ("architecture-evolution", "harness-evolution", "independent-evaluate", "web-ui-quality")
             ),
+            *sorted(SCRIPTS_DIR.glob("*.py")),
+            *sorted((SCRIPTS_DIR / "harness").glob("*.py")),
+            REPO_ROOT / "BOOTSTRAP.md",
+            REPO_ROOT / "docs" / "TEMPLATE_GUIDE.md",
         ):
+            if not doc_path.exists():
+                continue
             doc_text = doc_path.read_text(encoding="utf-8")
             for term in banned_terms:
                 self.assertIsNone(re.search(term, doc_text), f"Ambiguous term {term!r} found in {doc_path}")
@@ -346,6 +347,10 @@ class TestConfigAndRules(unittest.TestCase):
         self.assertFalse((REPO_ROOT / "docs" / "AI_DEV_PLAYBOOK.md").exists())
 
         if bootstrap_exists:
+            e2e_slice = next(s for s in raw_cfg["verify"]["task"] if isinstance(s, dict) and s.get("name") == "e2e-slice")
+            self.assertTrue(e2e_slice.get("skipIfE2eExempt"))
+            self.assertTrue(any(isinstance(s, dict) and s.get("name") == "security" for s in raw_cfg["verify"]["full"]))
+            self.assertTrue((REPO_ROOT / "docs" / "examples" / "check_code_migrations.py").exists())
             for skill_name in (
                 "architecture-evolution",
                 "harness-evolution",

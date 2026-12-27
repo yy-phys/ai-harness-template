@@ -276,6 +276,50 @@ class TestFitnessAndTelemetry(unittest.TestCase):
                 self.assertEqual(run_inproc(VERIFY_FULL, root).returncode, 0)
             warn = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
             self.assertIn("verify:full の直接実行比率が高くなっています (100% > 80%, direct=2/2)", warn.stdout)
+
+            # Failed retries (ok: False) are excluded from escalation and direct verify:full ratios
+            retry_metrics = [
+                *(
+                    {
+                        "tool": "verify-task",
+                        "mode": "changed",
+                        "escalated": True,
+                        "fullReasons": ["migrations/0004.sql"],
+                        "ok": False,
+                    }
+                    for _ in range(4)
+                ),
+                *({"tool": "verify-full", "ok": False} for _ in range(4)),
+                {
+                    "tool": "verify-task",
+                    "mode": "changed",
+                    "escalated": True,
+                    "fullReasons": ["migrations/0004.sql"],
+                    "ok": True,
+                },
+                {"tool": "verify-full", "ok": True},
+            ]
+            (root / ".harness" / "metrics.jsonl").write_text(
+                "\n".join(json.dumps(m) for m in retry_metrics) + "\n", encoding="utf-8"
+            )
+            write_json(
+                root / "harness.config.json",
+                base_config(
+                    {
+                        "fitness": {
+                            "enabled": True,
+                            "minTelemetryRuns": 2,
+                            "maxFullEscalationRate": 0.5,
+                            "maxDirectFullRate": 0.8,
+                        },
+                        "telemetry": {"enabled": False},
+                    }
+                ),
+            )
+            no_retry_warn = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
+            self.assertEqual(no_retry_warn.returncode, 0, no_retry_warn.stderr)
+            self.assertNotIn("verify:full 昇格率が閾値を超えています", no_retry_warn.stdout)
+            self.assertNotIn("verify:full の直接実行比率が高くなっています", no_retry_warn.stdout)
         finally:
             cleanup_workspace(root)
 

@@ -22,7 +22,7 @@ from helpers import (
 
 
 class TestVerifyAndReviewSurface(unittest.TestCase):
-    def test_verify_task_escalation_review_surface_oracle_drift_and_exit_code(self) -> None:
+    def test_verify_task_escalation_review_surface_test_weakening_and_exit_code(self) -> None:
         root = make_workspace(
             {
                 "docs/PRODUCT_SPEC.md": "# Product\n- Why & invariants\n",
@@ -114,15 +114,15 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                 self.assertIn("RUN:full-escalated", esc.stdout)
                 self.assertEqual(run_git(root, ["checkout", "--", trigger]).returncode, 0)
 
-            # 4. Pure append to existing test without SPEC change does NOT trigger Oracle Drift
+            # 4. Pure append to existing test without SPEC change does NOT flag existing test modification
             with (root / "src/features/receipt/receipt_test.go").open("a", encoding="utf-8") as fh:
                 fh.write("// appended test\n")
             append_res = run_inproc(VERIFY_TASK, root, ["--review-surface"])
             self.assertEqual(append_res.returncode, 0, append_res.stderr)
-            self.assertIn("仕様未変更の既存テスト変更 (0): なし", append_res.stdout)
+            self.assertIn("仕様未変更の既存テスト変更（弱体化がないか確認） (0): なし", append_res.stdout)
             self.assertEqual(run_git(root, ["checkout", "--", "src/features/receipt/receipt_test.go"]).returncode, 0)
 
-            # 5. Rewrite triggers Oracle Drift + GitHub summary counts code harness-allow only
+            # 5. Rewrite flags existing test modification + GitHub summary counts code harness-allow only
             with (root / "src/features/tasks/SPEC.md").open("a", encoding="utf-8") as fh:
                 fh.write("- [ ] AC-02: edit\n")
             with (root / "src/features/tasks/api.go").open("a", encoding="utf-8") as fh:
@@ -150,11 +150,15 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             self.assertIn("公開契約・DB変更 (1): src/features/tasks/api.go", surf.stdout)
             self.assertIn("認可・ガード・ルール (0): なし", surf.stdout)
             self.assertIn("共有領域・依存・構成 (1): manifest.toml", surf.stdout)
-            self.assertIn("仕様未変更の既存テスト変更 (1): [要確認] src/features/receipt/receipt_test.go", surf.stdout)
+            self.assertIn(
+                "仕様未変更の既存テスト変更（弱体化がないか確認） (1): [要確認] src/features/receipt/receipt_test.go (+1/-1)",
+                surf.stdout,
+            )
             self.assertIn("::warning file=src/features/receipt/receipt_test.go::", surf.stdout)
             summary_text = summary_file.read_text(encoding="utf-8")
             self.assertIn("New `harness-allow` lines: 2)", summary_text)
             self.assertIn("#### 4. Shared Areas, Dependencies & Build Config", summary_text)
+            self.assertIn("- `src/features/receipt/receipt_test.go` (+1/-1)", summary_text)
 
             # 5b. --eval-bundle prints review surface, diff stat, relevant specs, check_harness output, no telemetry
             before_bundle = read_metrics(root)
@@ -172,10 +176,13 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                 self.assertIn(marker, bundle.stdout)
             self.assertEqual(read_metrics(root), before_bundle)
 
-            # 6. Deleting tracked test without SPEC change triggers Oracle Drift
+            # 6. Deleting tracked test without SPEC change flags existing test modification
             (root / "src/features/receipt/receipt_test.go").unlink()
             del_res = run_inproc(VERIFY_TASK, root, ["--review-surface"])
-            self.assertIn("仕様未変更の既存テスト変更 (1): [要確認] src/features/receipt/receipt_test.go", del_res.stdout)
+            self.assertIn(
+                "仕様未変更の既存テスト変更（弱体化がないか確認） (1): [要確認] src/features/receipt/receipt_test.go (deleted)",
+                del_res.stdout,
+            )
 
             # 7. Fail-Fast & exitCode telemetry
             write_json(
@@ -314,7 +321,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             self.assertEqual(len(trimmed), 3)
             self.assertEqual([e["tool"] for e in trimmed], ["check-harness", "check-harness", "verify-full"])
 
-            # Verify ciOnly & optionalInLocal skip locally and execute when CI=true
+            # Verify ciOnly & optionalInLocal (with and without probeCmd) skip locally and execute when CI=true
             write_json(
                 root / "harness.config.json",
                 base_config(
@@ -322,6 +329,12 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                         "verify": {
                             "full": [
                                 {"name": "ci-only", "cmd": "printf 'RUN:ci-only\\n'", "ciOnly": True},
+                                {
+                                    "name": "opt-probe-fail",
+                                    "cmd": "printf 'RUN:opt-probe-fail\\n'",
+                                    "optionalInLocal": True,
+                                    "probeCmd": f"{sys.executable} -c \"raise SystemExit(1)\"",
+                                },
                                 {"name": "opt-missing", "cmd": "definitely-missing-harness-bin-xyz", "optionalInLocal": True},
                                 {"name": "always", "cmd": "printf 'RUN:always\\n'"},
                             ]
@@ -333,12 +346,37 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             self.assertEqual(local_res.returncode, 0, local_res.stderr)
             self.assertIn("[SKIP] ci-only (ciOnly)", local_res.stdout)
             self.assertIn("[SKIP] opt-missing (optionalInLocal:", local_res.stdout)
+            self.assertIn("[SKIP] opt-probe-fail (optionalInLocal: probeCmd 失敗)", local_res.stdout)
+            self.assertNotIn("RUN:opt-probe-fail", local_res.stdout)
             self.assertIn("RUN:always", local_res.stdout)
 
             ci_res = run_inproc(VERIFY_FULL, root, [], {"CI": "true"})
             self.assertEqual(ci_res.returncode, 1)
             self.assertIn("RUN:ci-only", ci_res.stdout)
+            self.assertIn("RUN:opt-probe-fail", ci_res.stdout)
             self.assertIn("opt-missing", ci_res.stderr)
+
+            # Unresolved placeholder in probeCmd fails closed
+            write_json(
+                root / "harness.config.json",
+                base_config(
+                    {
+                        "verify": {
+                            "full": [
+                                {
+                                    "name": "bad-probe",
+                                    "cmd": "printf 'ok\\n'",
+                                    "optionalInLocal": True,
+                                    "probeCmd": "{{PROBE_CMD}}",
+                                }
+                            ]
+                        }
+                    }
+                ),
+            )
+            ph_res = run_inproc(VERIFY_FULL, root, [], {"CI": ""})
+            self.assertEqual(ph_res.returncode, 1)
+            self.assertIn("probeCmd に未置換のプレースホルダ", ph_res.stderr)
         finally:
             cleanup_workspace(root)
 
