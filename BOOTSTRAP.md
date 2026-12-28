@@ -19,9 +19,9 @@
 - **プロファイル（`profile`）と技術スタック・ディレクトリ構成:**
   - `web-ui` / `backend-api` / `cli-tool` のいずれか（複合構成時は配列指定可。例: `["web-ui", "backend-api"]`）を確定し、要件起点で最適な構成（必要時のみ代替1案）を提示して合意を得る。技術スタックおよびスタイリング手法は、コアハーネスの実行基盤（Python）・E2E ツール・ローカル環境に現在導入済みのランタイムやツール有無に引きずられず、プロダクト要件・UI の表現力・静的型安全性・機能境界の静的強制のしやすさ・配布形態・エコシステムから中立に選定する。要件起点の最良案がローカル未導入ランタイムの追加導入を要する場合や、ローカル環境制約（メモリ消費・ビルド負荷等）とのトレードオフがある場合は、最良案を無断で候補から外さず、「要件起点の最良案（導入前提と負荷特性を明記）」と「既存環境・低負荷を優先した代替案」を並べて提示し、人間に選択を委ねる。
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
-  - ディレクトリ・境界・設計方針・言語ネイティブ強制機構（スライス配置先〔単一 `boundary.sliceDir`、複数 `boundary.sliceDirs`、または MVC/SSR 等のスライス外に分散配置されたファイル向け `boundary.slicePathPatterns`〕、`boundary.publicApiFiles`、共有ドメイン・共有UI・UIカタログ。設計は **振る舞いを持たない型付きデータ・純粋関数・薄い I/O 層の分離（不変更新・外部境界スキーマ検証）**、静的型検査・境界分離・静的品質は**採用言語のネイティブ機構・Linter**を第一選択とする）。
+  - ディレクトリ・境界・設計方針・言語ネイティブ強制機構（スライス配置先〔単一 `boundary.sliceDir`、複数 `boundary.sliceDirs`、または MVC/SSR 等のスライス外に分散配置されたファイル向け `boundary.slicePathPatterns`〕、`boundary.publicApiFiles`（サーバ／クライアント等の実行・ビルド境界が分かれる構成では境界ごとに複数ファイルを指定可）、共有ドメイン・共有UI・UIカタログ。設計は **振る舞いを持たない型付きデータ・純粋関数・薄い I/O 層の分離（不変更新・外部境界スキーマ検証）**、静的型検査・境界分離・静的品質は**採用言語のネイティブ機構・Linter**を第一選択とする）。
   - 認可・テナント境界ガード（単一ユーザー／認証なしでは `該当なし`。RBAC・認証必須・マルチテナントでは入口ラッパー＋負の回帰テスト付き検査を初期構築対象に含める）。
-  - **UI・デザイン方針（`profile: "web-ui"` のみ。非 UI は `該当なし`）:** `.agents/skills/web-ui-quality/SKILL.md` を参照し、`DESIGN.md` は特段の指定がなければ `https://github.com/voltagent/awesome-design-md` から具体的なリファレンス候補（1〜2案）を提案して合意する。`modern-web-guidance` は利用可能な環境でプラグイン／Skill として任意に参照する。
+  - **UI・デザイン方針（`profile: "web-ui"` のみ。非 UI は `該当なし`）:** `.agents/skills/web-ui-quality/SKILL.md` を参照し、`DESIGN.md` は特段の指定がなければ `https://github.com/voltagent/awesome-design-md` から定番の単一系統に偏らず、異なるカテゴリ・視覚方向性の具体的なリファレンス候補（2〜3案）を対象プロダクトの性格との適合理由付きで提案して合意する。`modern-web-guidance` は利用可能な環境でプラグイン／Skill として任意に参照する。
   - テスト・外部境界 E2E 構成（採用スタックの命名に合わせる `sdd.unitTestRegex` / `sdd.e2eTestRegex`〔別ルート分離時は `sdd.unitTestDir` / `sdd.e2eTestDir`〕、`sdd.e2eExemptSlices`、`trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨〕、プロファイル別の E2E ツール）：
     - `web-ui`: `.agents/skills/web-ui-quality/SKILL.md` 準拠の実ブラウザ E2E（標準推奨の Python Playwright はアプリ本体とは独立した外部ブラウザ実行基盤として利用でき、アプリ本体の言語を合わせる必要はない。採用スタック標準ツールへの差替可）＋スクショ補助 `scripts/capture_screenshots.py`。
     - `backend-api`: 実起動サーバ＋実DBの HTTP/RPC 結合 E2E＋`/healthz`。
@@ -51,7 +51,7 @@
 ---
 
 ## ステップ3: アプリ土台スキャフォールディング（連続実行）
-1. **土台初期化・境界構成・疎通入口・環境変数ひな形:** AI 実装前提で、選定言語のネイティブ機構により静的型検査・境界・静的品質を機械強制できる土台を作る。スライス追加のたびに合成層本体へ編集が集中しないよう、規約自動発見（ファイルベースルーティング等）を優先し、ない場合もルート・ナビ・API/コマンド登録は薄いレジストリ配列へ分離する。`web-ui` / `backend-api` は **`GET /healthz`（`200 OK`）** を標準実装し、環境変数使用時は `.env.example` を用意する。
+1. **土台初期化・境界構成・疎通入口・環境変数ひな形:** AI 実装前提で、選定言語のネイティブ機構により静的型検査・境界・静的品質を機械強制できる土台を作る。スライス追加のたびに合成層（`appDir`）本体へ編集が集中して `verify:full` 昇格率が上がらないよう、規約自動発見（ファイルベースルーティング等）を第一選択とし、利用できない場合もルート・ナビ・API/コマンド登録は薄いレジストリ配列へ分離する。`web-ui` / `backend-api` は **`GET /healthz`（`200 OK`）** を標準実装し、環境変数使用時は `.env.example` を用意する。
 2. **標準スクリプト・単一ランナー登録:** 採用スタック標準のタスクランナー（または `Makefile` 等）へ `sync:ai-rules`、`check:harness`、`verify:task`（`python3 scripts/verify_task.py`）、`verify:full`（`python3 scripts/verify_full.py`）、E2E 実行コマンドを登録し、`harness.config.json` の `verify.task` / `verify.full` を実コマンドで確定させる。テストキャッシュや `.gitignore` により変更が検証対象から漏れないこと、およびローカル未導入の監査ツールは `null` で無効化せず `optionalInLocal: true`（ラッパー経由時は副作用のない `probeCmd` 併用可） / `ciOnly: true` で CI 実行を担保することを確認する。
 3. **現場拡張チェック・負の回帰テスト・結合テスト基盤:**
    - コンパイラ／標準 Linter が見ない層に `scripts/project-checks/*.py`（または採用言語ネイティブ）を追加して `customChecks` へ登録する場合は、**最小の単体テスト（1〜2件）**を併設する。境界分離・認可・テスト衛生を委譲したネイティブ Linter 設定にも、意図的違反フィクスチャを失敗させる**負の回帰テスト（1〜2件）**を併設する。

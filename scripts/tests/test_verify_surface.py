@@ -61,6 +61,7 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                     )
                 ),
                 "migrations/0001_init.sql": "CREATE TABLE t (id INT);\n",
+                "tests/migrations/upgrade_test.go": "package migrations_test\n",
                 "src/features/tasks/SPEC.md": "# tasks\n- [ ] AC-01: ok\n",
                 "src/features/tasks/api.go": "package tasks\n",
                 "src/features/tasks/tasks_test.go": "package tasks\n",
@@ -114,6 +115,23 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
                 self.assertIn("RUN:full-escalated", esc.stdout)
                 self.assertEqual(run_git(root, ["checkout", "--", trigger]).returncode, 0)
 
+            # 3b. Non-SQL test file under migrations/ does NOT escalate and is caught as existing test change
+            with (root / "tests/migrations/upgrade_test.go").open("a", encoding="utf-8") as fh:
+                fh.write("// extra migration test\n")
+            mig_test_append = run_inproc(VERIFY_TASK, root, ["--changed"])
+            self.assertEqual(mig_test_append.returncode, 0, mig_test_append.stderr)
+            self.assertNotIn("verify:full へ昇格", mig_test_append.stdout)
+            self.assertIn("公開契約・DB変更 (0): なし", mig_test_append.stdout)
+            (root / "tests/migrations/upgrade_test.go").write_text("// weakened migration test\n", encoding="utf-8")
+            mig_test_weak = run_inproc(VERIFY_TASK, root, ["--review-surface"])
+            self.assertEqual(mig_test_weak.returncode, 0, mig_test_weak.stderr)
+            self.assertIn("公開契約・DB変更 (0): なし", mig_test_weak.stdout)
+            self.assertIn(
+                "仕様未変更の既存テスト変更（弱体化がないか確認） (1): [要確認] tests/migrations/upgrade_test.go (+1/-1)",
+                mig_test_weak.stdout,
+            )
+            self.assertEqual(run_git(root, ["checkout", "--", "tests/migrations/upgrade_test.go"]).returncode, 0)
+
             # 4. Pure append to existing test without SPEC change does NOT flag existing test modification
             with (root / "src/features/receipt/receipt_test.go").open("a", encoding="utf-8") as fh:
                 fh.write("// appended test\n")
@@ -156,6 +174,8 @@ class TestVerifyAndReviewSurface(unittest.TestCase):
             )
             self.assertIn("::warning file=src/features/receipt/receipt_test.go::", surf.stdout)
             summary_text = summary_file.read_text(encoding="utf-8")
+            self.assertIn("### Human Review Surface\n", summary_text)
+            self.assertNotIn("AI-Driven PR Triage", summary_text)
             self.assertIn("New `harness-allow` lines: 2)", summary_text)
             self.assertIn("#### 4. Shared Areas, Dependencies & Build Config", summary_text)
             self.assertIn("- `src/features/receipt/receipt_test.go` (+1/-1)", summary_text)

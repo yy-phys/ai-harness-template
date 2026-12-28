@@ -156,9 +156,28 @@ def _is_public_api_file(rel_file: str, slice_prefixes: list[str], api_exact: set
     return False
 
 
+def _compile_test_regexes(config: dict[str, Any]) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    sdd = config.get("sdd") or {}
+    raw_u = sdd.get("unitTestRegex")
+    raw_e = sdd.get("e2eTestRegex")
+    unit_re = re.compile(raw_u if is_configured(raw_u) else DEFAULT_UNIT_TEST_REGEX)
+    e2e_re = re.compile(raw_e if is_configured(raw_e) else DEFAULT_E2E_TEST_REGEX)
+    return unit_re, e2e_re
+
+
+def _is_migration_or_sql_file(rel_file: str, unit_re: re.Pattern[str], e2e_re: re.Pattern[str]) -> bool:
+    if SQL_OR_MIGRATION_RE.search(rel_file) is None:
+        return False
+    if rel_file.lower().endswith(".sql"):
+        return True
+    base = posixpath.basename(rel_file)
+    return not (unit_re.search(base) or e2e_re.search(base))
+
+
 def classify_changes(root: Path, changed_files: list[str], config: dict[str, Any]) -> tuple[list[str], list[str]]:
     b = config.get("boundary") or {}
     sdd = config.get("sdd") or {}
+    unit_re, e2e_re = _compile_test_regexes(config)
     slice_dirs = get_configured_slice_dirs(config)
     slice_prefixes = [f"{d}/" for d in slice_dirs]
     slice_root_prefixes = [f"{d}/" for d in get_slice_roots(config)]
@@ -202,7 +221,7 @@ def classify_changes(root: Path, changed_files: list[str], config: dict[str, Any
             or any(_matches_prefix(f, p) for p in full_trigger_dirs)
             or _is_public_api_file(f, slice_prefixes, api_exact)
             or AUTH_PATH_RE.search(f) is not None
-            or SQL_OR_MIGRATION_RE.search(f) is not None
+            or _is_migration_or_sql_file(f, unit_re, e2e_re)
         ):
             full_reasons.append(f)
 
@@ -243,8 +262,7 @@ def print_review_surface(
     b = config.get("boundary") or {}
     sdd = config.get("sdd") or {}
     spec_name = sdd.get("specFileName") or "SPEC.md"
-    unit_re = re.compile(sdd.get("unitTestRegex") or DEFAULT_UNIT_TEST_REGEX)
-    e2e_re = re.compile(sdd.get("e2eTestRegex") or DEFAULT_E2E_TEST_REGEX)
+    unit_re, e2e_re = _compile_test_regexes(config)
     product_spec = (
         normalize_rel_path(sdd["productSpecPath"])
         if is_configured(sdd.get("productSpecPath"))
@@ -282,7 +300,7 @@ def print_review_surface(
             or f.startswith("docs/decisions/")
         )
         is_public_api = _is_public_api_file(f, slice_prefixes, api_exact)
-        is_contract = is_public_api or SQL_OR_MIGRATION_RE.search(f) is not None
+        is_contract = is_public_api or _is_migration_or_sql_file(f, unit_re, e2e_re)
         is_auth_guard = AUTH_PATH_RE.search(f) is not None or is_harness_meta_path(f)
         is_shared_dep = any(_matches_prefix(f, p) for p in shared_dep_paths)
 
@@ -370,7 +388,7 @@ def print_review_surface(
     )
     md = "\n".join(
         [
-            "### Human Review Surface (AI-Driven PR Triage)",
+            "### Human Review Surface",
             "",
             "#### 1. Specs & Decisions (Why / Acceptance Criteria)",
             md_list(specs),

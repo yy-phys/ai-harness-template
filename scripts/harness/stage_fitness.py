@@ -322,7 +322,7 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
                 findings.append(
                     {
                         "msg": f"verify:full 昇格率が閾値を超えています ({rate * 100:.0f}% >= {max_full_esc_rate * 100:.0f}%{detail})",
-                        "fix": "ナビ・ルート定義のレジストリ化や共有領域のサブ分割で日常変更をスライス内へ閉じてください",
+                        "fix": "規約自動発見の採用や共有領域のサブ分割で日常変更をスライス内へ閉じてください",
                     }
                 )
 
