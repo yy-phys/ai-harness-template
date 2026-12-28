@@ -63,7 +63,7 @@
 4. **`migration-safety`:** SQL マイグレーションの破壊的 DDL・`DEFAULT` なし `NOT NULL` カラム追加に加え、Git 管理下の確定済み SQL ファイルの改変・削除をブロック（`migrationSafety.checkImmutability` 既定 `true`、改変のみ先頭5行以内の `-- harness-allow: <5文字以上の理由>` で例外可）
 5. **`allow`:** 全ソース（スライス・共有領域・`appDir`・テストDir・`fitness.extraDirs`・`boundary.slicePathPatterns`、`.sql` と非ソース除外）のコメント形式 `harness-allow` を走査し、理由5文字未満ブロック・有効例外一覧・`allowCount` 反映
 6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:**
-   - **構造指標（テストファイル除外）:** スライス数・スライス内ファイル数・単一ファイル行数（既定 800 行、`appDir`・`extraDirs`・`slicePathPatterns` 含む）・共有領域比率
+   - **構造指標（テストファイル除外）:** スライス数・スライス内ファイル数・単一ファイル行数（既定 800 行、`appDir`・`extraDirs`・`slicePathPatterns` 含む）・共有領域比率（`sharedUiDir` 除外）
    - **実行履歴・Git 指標:** `.harness/metrics.jsonl` の遅延・昇格率（成功完了ラン `ok: true` のみ・ハーネス構成変更のみの昇格を除外）・直接 `verify:full` 実行比率（成功完了ラン `ok: true` のみ・既定 `maxDirectFullRate: 0.8`）・ツール別窓＋3段階回復減衰（既定 `failureRecoveryPasses: 2`、回復中 `[INFO]` 表示）付き同一失敗反復・Git ホットスポット（`sliceDirs`＋`slicePathPatterns`）
    - **剪定センサーと運用:** `20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）。立ち上げ期や横断仕様変更・マイグレーションが連続する期間は一時的に昇格率や同時変更の `[WARN]` が出やすいが、ブロックしない観察シグナルとして扱い、定常開発期に入っても継続する場合に `architecture-evolution` で構造対処します
 7. **`custom`:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。境界分離・認可・テスト衛生を担うネイティブ Linter ルールと合わせ、サイレント劣化を防ぐ**負の回帰テスト（1〜2件）**を併設する

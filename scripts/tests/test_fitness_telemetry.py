@@ -43,7 +43,9 @@ class TestFitnessAndTelemetry(unittest.TestCase):
                 "src/shared/ui/card.ts": "export const card = 1;\n",
                 "src/shared/domain/money.ts": "export const money = 1;\n",
                 "src/shared/domain/time.ts": "export const time = 1;\n",
+                "src/shared/domain/tax.ts": "export const tax = 1;\n",
                 "src/shared/util.ts": "export const util = 1;\n",
+                "src/shared/format.ts": "export const format = 1;\n",
                 ".ai-rules/20-project-mutable.md": "# Notes <!-- comment -->\n- n1\n- n2\n- n3\n- n4\n- n5\n",
                 ".agents/skills/s1/SKILL.md": "---\nname: s1\ndescription: s1\n---\n",
                 ".agents/skills/s2/SKILL.md": "---\nname: s2\ndescription: s2\n---\n",
@@ -352,8 +354,10 @@ class TestFitnessAndTelemetry(unittest.TestCase):
                 "src/shared/s1.ts": "export const s1 = 1;\n",
                 "src/shared/s2.ts": "export const s2 = 1;\n",
                 "src/shared/s3.ts": "export const s3 = 1;\n",
-                # Many test files in shared must NOT inflate sharedRatio
+                # Many test files in shared and UI primitives in sharedUiDir must NOT inflate sharedRatio
                 **{f"src/shared/s{i}.test.ts": "// test\n" for i in range(1, 10)},
+                "src/shared/ui/dialog.ts": "\n".join(f"export const d{i} = {i};" for i in range(7)),
+                **{f"src/shared/ui/part{i}.ts": f"export const p{i} = {i};\n" for i in range(1, 10)},
             }
         )
         try:
@@ -384,9 +388,10 @@ class TestFitnessAndTelemetry(unittest.TestCase):
             self.assertNotIn("ファイル数が閾値を超えています", res.stdout)
             self.assertNotIn("共有領域のファイル比率が高くなっています", res.stdout)
             self.assertNotIn("verify:full 昇格率が閾値を超えています", res.stdout)
-            # Test file line count is excluded while production file line count is still checked
+            # Test file line count is excluded while production and sharedUiDir file line counts are still checked
             self.assertNotIn("src/features/a/a.test.ts", res.stdout)
             self.assertIn("src/features/a/a.ts (7行)", res.stdout)
+            self.assertIn("src/shared/ui/dialog.ts (7行)", res.stdout)
 
             # Default maxFileLines is 800 (a 500-line production file does not warn)
             (root / "src/features/a/a.ts").write_text(

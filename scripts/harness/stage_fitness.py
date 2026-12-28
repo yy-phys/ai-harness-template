@@ -213,6 +213,7 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
 
     prod_slice_files: set[Path] = set()
     prod_shared_files: set[Path] = set()
+    prod_shared_ui_files: set[Path] = set()
     extra_line_files: set[Path] = set()
     for sl in slices:
         files = [p for p in collect_files(sl["absDir"]) if p.name != spec_name]
@@ -227,11 +228,16 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
         prod_slice_files.update(p.resolve() for p in prod_files)
 
     b = config.get("boundary") or {}
-    for dir_rel in (b.get("sharedDir"), b.get("sharedDomainDir"), b.get("sharedUiDir")):
+    if is_configured(b.get("sharedUiDir")):
+        for p in collect_files(root / normalize_rel_path(b["sharedUiDir"])):
+            if not is_test_file(p.name):
+                prod_shared_ui_files.add(p.resolve())
+    for dir_rel in (b.get("sharedDir"), b.get("sharedDomainDir")):
         if is_configured(dir_rel):
             for p in collect_files(root / normalize_rel_path(dir_rel)):
-                if not is_test_file(p.name):
-                    prod_shared_files.add(p.resolve())
+                rp = p.resolve()
+                if not is_test_file(p.name) and rp not in prod_shared_ui_files:
+                    prod_shared_files.add(rp)
 
     extra_dirs = opts.get("extraDirs") if isinstance(opts.get("extraDirs"), list) else []
     for dir_rel in [b.get("appDir"), *extra_dirs]:
@@ -241,7 +247,7 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
         extra_line_files.add(item["absPath"])
 
     large_files: list[tuple[str, int]] = []
-    for abs_path in prod_slice_files | prod_shared_files | extra_line_files:
+    for abs_path in prod_slice_files | prod_shared_files | prod_shared_ui_files | extra_line_files:
         if NON_SOURCE_EXT_RE.search(abs_path.name) or is_test_file(abs_path.name):
             continue
         try:
