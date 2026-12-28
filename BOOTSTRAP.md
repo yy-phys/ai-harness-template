@@ -1,11 +1,11 @@
 # プロジェクト初回ブートストラップ手順（完了時に本ファイルを削除）
 
-このリポジトリは**言語・フレームワーク非依存・マルチプロファイル（`web-ui` / `backend-api` / `cli-tool`）対応**の開発テンプレートから作成されました（**POSIX 環境〔Linux / macOS / WSL〕＋ Python 3.9+ 標準ライブラリのみ**でコアハーネスがゼロ依存動作）。
+このリポジトリは**言語・フレームワーク非依存・マルチプロファイル（`web-ui` / `backend-api` / `cli-tool`）対応**の開発テンプレートから作成されました（**POSIX 環境〔Linux / macOS / WSL〕＋ Python 3.12+ 標準ライブラリのみ**でコアハーネスがゼロ依存動作）。
 以下の手順で **初期設定 → 基盤初期化 → アプリ土台スキャフォールディング** までを一貫して進め、ステップ2完了時点で本ファイル（`BOOTSTRAP.md`）を削除してください。
 
 > **このフェーズでの編集権限と冪等性原則**
 > - **編集許可:** Project Configuration（`.ai-rules/10-project-config.md`・`harness.config.json`・`.github/workflows/ci.yml`・`scripts/project-checks/*`）、`docs/PRODUCT_SPEC.md`、`DESIGN.md`（非 UI プロファイル時は削除可）、`README.md`、必要時のAIエージェント別入口ファイル（例: `CLAUDE.md`）、スキャフォールディング成果物、および削除対象の `BOOTSTRAP.md`（`AGENTS.md` はスクリプト経由で生成）
-> - **編集禁止（Core Rules）:** `.ai-rules/00-core-immutable.md`、`.agents/skills/architecture-evolution/SKILL.md`、`.agents/skills/harness-evolution/SKILL.md`、`.agents/skills/independent-evaluate/SKILL.md`、`.agents/skills/web-ui-quality/SKILL.md`、`scripts/sync_ai_rules.py`、`scripts/check_harness.py`、`scripts/verify_task.py`、`scripts/verify_full.py`、`scripts/harness/*`、`scripts/tests/*`、`.githooks/pre-commit`、`.github/workflows/harness-guard.yml`
+> - **編集禁止（Core Rules）:** `scripts/harness/protected_paths.py` の `CORE_PROTECTED_PATHS` 一覧（Core Rules・Core Skills・ハーネス本体・保護フック/ワークフロー）
 > - **冪等性:** 途中中断からの再実行や部分適用に備え、**既に確定済みの設定・既存のユーザー実装は上書き破壊しないこと**。未初期化マーカー（`INIT_REQUIRED` / `_initRequired`）や未置換プレースホルダ（`{{...}}`）が残る箇所のみ補完・更新する。
 
 ---
@@ -20,15 +20,25 @@
   - `web-ui` / `backend-api` / `cli-tool` のいずれか（複合構成時は配列指定可。例: `["web-ui", "backend-api"]`）を確定し、要件起点で最適な技術スタック・スタイリング手法・ディレクトリ構成を提案して合意を得る。
   - 選定時はコアハーネスの実行基盤（Python）・E2E ツール・ローカル既導入ランタイムの有無、さらにハーネスの既存チェックの当てやすさや実装容易性だけでフレームワーク・ルーティング・UI 部品ライブラリ・スタイリング手法・ORM 等のエコシステム標準を外さず、プロダクト要件・UI の表現力・静的型安全性・機能境界の静的強制のしやすさ・配布形態・エコシステムから中立に判断する。最良案がローカル未導入ランタイムの追加導入を要する場合や、ローカル環境制約（メモリ消費・ビルド負荷等）とのトレードオフがある場合は無断で候補から外さず、「要件起点の最良案（導入前提と負荷特性を明記）」と「既存環境・低負荷を優先した代替案」を並べて提示し、人間に選択を委ねる。
 - **合意に含める確定項目（該当しない項目は `該当なし` / `null`）:**
-  - **ディレクトリ・境界・設計方針:** スライス配置先（単一 `boundary.sliceDir`・複数 `boundary.sliceDirs`・スライス外配置向け `boundary.slicePathPatterns`）、`boundary.publicApiFiles`（サーバ／クライアント等の実行・ビルド境界が分かれる構成では複数指定可）、共有ドメイン・共有UI・UIカタログを確定する。設計は **振る舞いを持たない型付きデータ・純粋関数・薄い I/O 層の分離（不変更新・外部境界スキーマ検証）** を基本とし、静的型検査・境界分離・静的品質は**採用言語のネイティブ機構・Linter**を第一選択とする。
-  - 認可・テナント境界ガード（単一ユーザー／認証なしでは `該当なし`。RBAC・認証必須・マルチテナントでは入口ラッパー＋負の回帰テスト付き検査を初期構築対象に含める）。
-  - **UI・デザイン方針（`profile: "web-ui"` のみ。非 UI は `該当なし`）:** `.agents/skills/web-ui-quality/SKILL.md` に従い、`DESIGN.md` は特段の指定がなければ `awesome-design-md` から異なるカテゴリ・視覚方向性の候補（2〜3案）を適合理由付きで提案して合意する。`modern-web-guidance` は利用可能な環境でプラグイン／Skill として任意に参照する。
-  - テスト・外部境界 E2E 構成（採用スタックの命名に合わせる `sdd.unitTestRegex` / `sdd.e2eTestRegex`〔別ルート分離時は `sdd.unitTestDir` / `sdd.e2eTestDir`〕、`sdd.e2eExemptSlices`、`trace.enabled`〔複雑な業務ルール・中規模開発では `true` 推奨〕、プロファイル別の E2E ツール）：
+
+| 項目 | 設定先 | 既定値・要点 |
+| :--- | :--- | :--- |
+| スライス配置先 | `boundary.sliceDir` / `sliceDirs` / `slicePathPatterns` | 単一・複数ルート、またはスライス外配置ファイル用の `{slice}` パターンを指定 |
+| 公開契約ファイル | `boundary.publicApiFiles` | サーバ／クライアント等の実行・ビルド境界が分かれる構成では複数指定可 |
+| 共有領域・合成層 | `boundary.sharedDir` / `sharedDomainDir` / `sharedUiDir` / `appDir` | 非 UI は `sharedUiDir` / UI カタログを `該当なし` / `null` |
+| 設計・品質強制方針 | `.ai-rules/10-project-config.md` | **振る舞いを持たない型付きデータ・純粋関数・薄い I/O 層（不変更新・外部境界スキーマ検証）** を基本とし、静的型検査・境界分離・静的品質は採用言語のネイティブ機構・Linter を第一選択とする |
+| 認可・テナント境界 | `.ai-rules/10-project-config.md` | 単一ユーザー／認証なしは `該当なし`。RBAC・認証必須・マルチテナントでは入口ラッパー＋負の回帰テスト付き検査を初期構築対象に含める |
+| UI・デザイン方針 | `DESIGN.md` / `.agents/skills/web-ui-quality/SKILL.md` | `web-ui` のみ（非 UI は `該当なし`）。特段の指定がなければ `awesome-design-md` から異なるカテゴリ・視覚方向性の候補（2〜3案）を適合理由付きで提案して合意。`modern-web-guidance` は利用可能な環境で任意参照 |
+| テスト・トレース | `sdd.unitTestRegex` / `e2eTestRegex` / `unitTestDir` / `e2eTestDir` / `e2eExemptSlices` / `trace.enabled` | 採用スタックの命名に合わせる。複雑な業務ルール・中規模開発では `trace.enabled: true` 推奨 |
+| マイグレーション出力先 | `migrationSafety.dirs` | 既定は `migrations`, `db/migrations`。別ディレクトリへ出力する機構を使う場合は必ず設定する（SQL 不使用時は変更不要） |
+| 検証コマンド | `verify.task` / `verify.full` | `{slice}` プレースホルダ対応。`verify.full` の `security` は採用スタックの依存脆弱性監査コマンド（ローカル未導入でも CI 担保する場合は `optionalInLocal: true`〔ラッパー経由時は副作用のない `probeCmd` を任意併用可〕または `ciOnly: true`、不要時は `null`） |
+| 全体検証トリガー | `verify.fullTriggerPaths` | 依存マニフェスト・lockfile・主要設定・コード系マイグレーション・名前に `auth` を含まない認証/認可ファイルを登録（前方一致パス・glob 非対応） |
+| CI・エージェント入口 | `.github/workflows/ci.yml` / 入口ファイル | Python バージョン・対象ツールチェーン・マニフェスト・E2E 導入・失敗時アーティファクト、`AGENTS.md` 非自動読込エージェント時の入口ファイル（例: `CLAUDE.md`）要否 |
+
+  - **プロファイル別の外部境界 E2E ツール:**
     - `web-ui`: `.agents/skills/web-ui-quality/SKILL.md` 準拠の実ブラウザ E2E（標準推奨の Python Playwright はアプリ本体とは独立した外部ブラウザ実行基盤として利用でき、アプリ本体の言語を合わせる必要はない。採用スタック標準ツールへの差替可）＋スクショ補助 `scripts/capture_screenshots.py`。
     - `backend-api`: 実起動サーバ＋実DBの HTTP/RPC 結合 E2E＋`/healthz`。
     - `cli-tool`: 実プロセス実行 E2E（終了コード・stdout/stderr・パイプ・異常引数）。ライブラリ等で E2E 不要なら `sdd.requireE2eTest: false`。
-  - 検証ランナー定義（`harness.config.json` の `verify.task` / `verify.full` 実コマンド〔`{slice}` プレースホルダ含む、`verify.full` の `security` スロットには採用スタックの依存脆弱性監査コマンド。ローカル未導入でも CI で実行を担保する場合は `optionalInLocal: true`（ラッパー経由のツールでは副作用のない確認コマンドを `probeCmd` に任意併用可）または `ciOnly: true` を指定可、不要時は `null`〕、および `verify.fullTriggerPaths`〔依存マニフェスト・lockfile・主要設定・コード系マイグレーション・名前に `auth` を含まない認証/認可ファイルを登録。前方一致パス・glob非対応〕）。
-  - CI設定・エージェント入口（Python バージョン、対象言語ツールチェーン、マニフェスト、インストール・E2E導入・`verify:full`・失敗時アーティファクト、`AGENTS.md` 非自動読込エージェント時の入口ファイル〔例: `CLAUDE.md`〕要否）。
 
 ---
 

@@ -19,9 +19,6 @@ from .common import (
 
 DEFAULT_MIGRATION_DIRS = (
     "migrations",
-    "prisma/migrations",
-    "drizzle",
-    "supabase/migrations",
     "db/migrations",
 )
 

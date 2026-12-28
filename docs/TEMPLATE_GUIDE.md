@@ -11,7 +11,7 @@
 - **AI 実装前提の機能単位分割と型付きデータ／純粋関数の分離:** 継承や隠れた可変状態を抱えるクラス・無型マップの引き回しを避け、言語ネイティブの静的型検査を品質の第一選択にします。振る舞いを持たない型付きデータ・純粋関数・薄い I/O 層へ分け、外部境界でのみスキーマ検証して厳格な型へ変換します（内部は型を信頼）。
 - **制約の追加・強化は自律実行可、削除・緩和は人間承認必須:** 日常のスライス開発、非破壊リファクタリング、および**制約強化方向**のハーネス育成（Linter・`scripts/project-checks/*`・Project/Temporary Skill の追加改善）は事前停止なしで自律完遂します。人間の事前承認ゲートは Core Rules 変更・既存ガードの削除/緩和・テスト弱体化・不可逆操作に絞ります。
 - **客観的検証（テスト・ハーネス・実出力による判定）と生データ起点:** 実装者の自己採点に頼らず、テスト/E2E/ハーネス結果・生スクリーンショット・実HTTP/CLI出力・`.harness/metrics.jsonl` という一次情報を根拠にします。規定の起動基準を満たす変更時は `.agents/skills/independent-evaluate/SKILL.md` で実装文脈を切り離した独立評価を行います。
-- **ゼロ依存の汎用ハーネス（Python 3.9+ 標準ライブラリのみ・POSIX 前提）:** コアハーネスは Linux / macOS / WSL 標準の `python3` のみで動作し、対象プロジェクトの技術スタックに依存せず実行・自己テストできます。アプリ本体の言語・フレームワーク・スタイリング手法はハーネスの実装言語やローカル既導入ランタイムに制約されず要件起点で中立に選定します。`web-ui` の実ブラウザ E2E は `.agents/skills/web-ui-quality/SKILL.md` で Python Playwright をアプリ本体と独立した外部ブラウザ検証基盤として標準推奨しています（採用スタックに応じて他ツールへ差替可）。
+- **ゼロ依存の汎用ハーネス（Python 3.12+ 標準ライブラリのみ・POSIX 前提）:** コアハーネスは Linux / macOS / WSL 標準の `python3` のみで動作し、対象プロジェクトの技術スタックに依存せず実行・自己テストできます。アプリ本体の言語・フレームワーク・スタイリング手法はハーネスの実装言語やローカル既導入ランタイムに制約されず要件起点で中立に選定します。`web-ui` の実ブラウザ E2E は `.agents/skills/web-ui-quality/SKILL.md` で Python Playwright をアプリ本体と独立した外部ブラウザ検証基盤として標準推奨しています（採用スタックに応じて他ツールへ差替可）。
 - **責務単位のモジュール分割（`scripts/harness/`）:** CLI 入口・共通処理・設定検証・各ステージ・Review Surface を高凝集・疎結合な単位へ整理し、プロジェクトに応じて必要なステージや機能を取捨選択しやすくしています。
 - **ハーネスの代謝（機械化昇格＋不要ルールの定期削除）:** 再発する失敗は機械チェック（負の回帰テスト付き）へ昇格させ、モデル進化や構成変更で役目を終えたメモ・Temporary Skill・不要例外は `.agents/skills/harness-evolution/SKILL.md` で削除し続けます。
 - **4つの設計軸:**
@@ -51,7 +51,6 @@
 | `.githooks/pre-commit` | Core Rules ロック・未ステージ設定検査・`check_harness.py` 実行（`protected_paths.py` を単一の正本として参照） | **Core Rules**（ロック） | 原則不変 |
 | `.github/workflows/harness-guard.yml` | ハーネス自己テスト・Core ステージ検証・`fitness` Summary・PR 保護＆Review Surface | **Core Rules**（ロック） | 原則不変 |
 | `.github/workflows/ci.yml` | Gitleaks・プロジェクト足場検知・`verify:full` | **Project Config**（合意） | 構成変更時に更新 |
-| `.github/CODEOWNERS` | Core Rules・CI・Project Config の人間レビュー必須化ひな形 | 任意設定 | 利用時に置換・コメント解除 |
 
 ---
 
@@ -60,7 +59,7 @@
 1. **`rules`:** 未初期化マーカー・プレースホルダ残存、`BOOTSTRAP.md` 残存、`profile` 妥当性、`web-ui` 時 `DESIGN.md` 必須、`20-project-mutable.md` 行数上限、`AGENTS.md` 同期一致
 2. **`sdd`:** `docs/PRODUCT_SPEC.md` 存在・非空、各スライスの `SPEC.md` 存在・行数上限、単体/結合テスト存在・外部境界 E2E テスト存在（`sliceDir` / `sliceDirs`、分離テストDir、`e2eExemptSlices`、`requireE2eTest: false` 対応）
 3. **`trace`（`trace.enabled: true` 時）:** 各スライス `SPEC.md` の `AC-01`... とテストファイルの双方向網羅突合（未検証 AC・孤児 AC 参照を検出。1テスト複数 AC・複数テスト同一 AC も可。`trace.extraTestDirs` 設定時は複数スライス横断テストからの `<slice>:AC-01` / `<slice>/AC-01` 明示参照およびプロジェクト内一意 ID 参照も計上）
-4. **`migration-safety`:** SQL マイグレーションの破壊的 DDL・`DEFAULT` なし `NOT NULL` カラム追加に加え、Git 管理下の確定済み SQL ファイルの改変・削除をブロック（`migrationSafety.checkImmutability` 既定 `true`、改変のみ先頭5行以内の `-- harness-allow: <5文字以上の理由>` で例外可）
+4. **`migration-safety`:** SQL マイグレーション（既定: `migrations`, `db/migrations`。別ディレクトリは `migrationSafety.dirs` で指定）の破壊的 DDL・`DEFAULT` なし `NOT NULL` カラム追加に加え、Git 管理下の確定済み SQL ファイルの改変・削除をブロック（`migrationSafety.checkImmutability` 既定 `true`、改変のみ先頭5行以内の `-- harness-allow: <5文字以上の理由>` で例外可）
 5. **`allow`:** 全ソース（スライス・共有領域・`appDir`・テストDir・`fitness.extraDirs`・`boundary.slicePathPatterns`、`.sql` と非ソース除外）のコメント形式 `harness-allow` を走査し、理由5文字未満ブロック・有効例外一覧・`allowCount` 反映
 6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:**
    - **構造指標（テストファイル除外）:** スライス数・スライス内ファイル数・単一ファイル行数（既定 800 行、`appDir`・`extraDirs`・`slicePathPatterns` 含む）・共有領域比率（`sharedUiDir` 除外）
@@ -156,7 +155,7 @@ python3 scripts/verify_full.py
 
 ## 6. テンプレートリポジトリ保守手順（人間向け）
 
-1. **ハーネス自己テスト実行（依存インストール不要・Python 3.9+ のみ）:**
+1. **ハーネス自己テスト実行（依存インストール不要・Python 3.12+ のみ）:**
    ```bash
    python3 -m unittest discover -s scripts/tests -p "test_*.py" -v
    ```
@@ -164,5 +163,5 @@ python3 scripts/verify_full.py
    ```bash
    git add -A && ALLOW_IMMUTABLE_EDIT=1 git commit -m "<commit message>"
    ```
-3. **GitHub ブランチ保護・PR 運用を行う場合（任意）:** 個人開発で `main` 直コミット運用を行う場合は不要です。GitHub PR 運用を行う場合のみ、`main` の Rulesets で Required status checks に `Secret Scan (Gitleaks)`・`Harness Guard & Core Protection`・`Full Verification (verify:full)` を登録し、必要に応じて `.github/CODEOWNERS` と併用してください。
+3. **GitHub ブランチ保護・PR 運用を行う場合（任意）:** 個人開発で `main` 直コミット運用を行う場合は不要です。GitHub PR 運用を行う場合のみ、`main` の Rulesets で Required status checks に `Secret Scan (Gitleaks)`・`Harness Guard & Core Protection`・`Full Verification (verify:full)` を登録してください。
 4. **Gitleaks 誤検知時:** ダミー値行へ `gitleaks:allow` を付与するか `.gitleaksignore` でフィンガープリントのみ除外してください。

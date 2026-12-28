@@ -8,6 +8,5 @@ README.md text eol=lf
 docs/*.md text eol=lf
 harness.config.json text eol=lf
 .github/workflows/*.yml text eol=lf
-.github/CODEOWNERS text eol=lf
 *.py text eol=lf
 .agents/skills/**/*.md text eol=lf

@@ -158,6 +158,23 @@ class TestSddTraceAudit(unittest.TestCase):
             self.assertIn("破壊的DDL (DROP COLUMN)", fail.stderr)
             self.assertIn("データ全削除DDL (TRUNCATE)", fail.stderr)
             self.assertIn("破壊的DDL (DROP TABLE)", fail.stderr)
+
+            # Custom directory is ignored under defaults and checked when configured in migrationSafety.dirs
+            mig.unlink()
+            custom_mig = root / "db/custom_migrations/0001_bad.sql"
+            custom_mig.parent.mkdir(parents=True, exist_ok=True)
+            custom_mig.write_text("DROP TABLE x;\n", encoding="utf-8")
+            default_skip = run_inproc(CHECK_HARNESS, root, ["--only=migration-safety"])
+            self.assertEqual(default_skip.returncode, 0, default_skip.stderr)
+            self.assertIn("[SKIP] migration-safety:", default_skip.stdout)
+
+            write_json(
+                root / "harness.config.json",
+                base_config({"migrationSafety": {"enabled": True, "dirs": ["db/custom_migrations"]}}),
+            )
+            custom_fail = run_inproc(CHECK_HARNESS, root, ["--only=migration-safety"])
+            self.assertEqual(custom_fail.returncode, 1)
+            self.assertIn("db/custom_migrations/0001_bad.sql:1: 破壊的DDL (DROP TABLE)", custom_fail.stderr)
         finally:
             cleanup_workspace(root)
 
@@ -252,7 +269,7 @@ class TestSddTraceAudit(unittest.TestCase):
             self.assertEqual(skip.returncode, 0, skip.stderr)
             self.assertIn("[SKIP] code-migrations", skip.stdout)
 
-            mig = root / "alembic/versions/0001_init.py"
+            mig = root / "db/migrations/0001_init.py"
             mig.parent.mkdir(parents=True, exist_ok=True)
             mig.write_text(
                 "\n".join(
@@ -277,6 +294,15 @@ class TestSddTraceAudit(unittest.TestCase):
             short_allow = run_inproc(CHECK_HARNESS, root, ["--only=custom"])
             self.assertEqual(short_allow.returncode, 1)
             self.assertIn("harness-allow の理由が不足しています", short_allow.stderr)
+
+            # --dirs selects a custom migration output directory
+            mig.unlink()
+            custom_orm = root / "db/custom_orm/0001_bad.py"
+            custom_orm.parent.mkdir(parents=True, exist_ok=True)
+            custom_orm.write_text("op.drop_table('legacy')\n", encoding="utf-8")
+            custom_dir_fail = run_py(example_script, root, ["--dirs=db/custom_orm"])
+            self.assertEqual(custom_dir_fail.returncode, 1)
+            self.assertIn("db/custom_orm/0001_bad.py:1: 破壊的ORM操作 (テーブル削除)", custom_dir_fail.stderr)
         finally:
             cleanup_workspace(root)
 

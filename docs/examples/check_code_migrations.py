@@ -3,7 +3,7 @@
 
 Copy to scripts/project-checks/check_code_migrations.py and register it in
 harness.config.json under "customChecks":
-  { "name": "code-migrations", "cmd": "python3 scripts/project-checks/check_code_migrations.py" }
+  { "name": "code-migrations", "cmd": "python3 scripts/project-checks/check_code_migrations.py --dirs=<migration-dirs>" }
 """
 from __future__ import annotations
 
@@ -15,11 +15,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 DEFAULT_DIRS = (
-    "alembic/versions",
-    "db/migrate",
     "migrations",
-    "prisma/migrations",
-    "drizzle",
+    "db/migrations",
+    "db/migrate",
 )
 CODE_EXTS = frozenset({".py", ".rb", ".ts", ".js", ".go", ".rs", ".java", ".kt", ".cs"})
 IGNORED_DIRS = frozenset({"node_modules", "__pycache__", ".venv", "venv", "target", "dist", "build"})

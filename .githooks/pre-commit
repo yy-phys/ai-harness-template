@@ -22,7 +22,7 @@ fi
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo "[pre-commit] ERROR: 'python3' command not found in PATH." >&2
-  echo "  Install Python 3.9+ and ensure 'python3' is available in non-interactive shells." >&2
+  echo "  Install Python 3.12+ and ensure 'python3' is available in non-interactive shells." >&2
   exit 1
 fi
 

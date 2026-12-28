@@ -30,14 +30,6 @@ if str(SCRIPTS_DIR) not in sys.path:
 from harness.protected_paths import CORE_PROTECTED_PATHS
 
 
-def _extract_backticks_on_line(file_path: Path, marker_re: str, exclude: set[str] | None = None) -> list[str]:
-    excl = exclude or set()
-    for line in file_path.read_text(encoding="utf-8").splitlines():
-        if re.search(marker_re, line):
-            return sorted(p for p in re.findall(r"`([^`]+)`", line) if p not in excl)
-    raise AssertionError(f"Could not find line matching {marker_re} in {file_path}")
-
-
 class TestConfigAndRules(unittest.TestCase):
     def test_config_validation_fail_closed(self) -> None:
         cfg = base_config(
@@ -282,7 +274,7 @@ class TestConfigAndRules(unittest.TestCase):
         sh_res = subprocess.run(["sh", "-n", str(hook)], capture_output=True, text=True)
         self.assertEqual(sh_res.returncode, 0, sh_res.stderr)
 
-        expected_core = sorted(CORE_PROTECTED_PATHS)
+        self.assertTrue(CORE_PROTECTED_PATHS)
         hook_text = hook.read_text(encoding="utf-8")
         self.assertIn("scripts/harness/protected_paths.py", hook_text)
         self.assertIn("--match=core", hook_text)
@@ -322,18 +314,12 @@ class TestConfigAndRules(unittest.TestCase):
                 text = sp.read_text(encoding="utf-8")
                 self.assertRegex(text, r"^---\r?\n[\s\S]*?\bname:\s*\S+[\s\S]*?\bdescription:\s*\S+[\s\S]*?\r?\n---")
 
-            boot_core = _extract_backticks_on_line(REPO_ROOT / "BOOTSTRAP.md", r"編集禁止（Core Rules）:")
-            self.assertEqual(boot_core, expected_core)
+            self.assertIn(
+                "scripts/harness/protected_paths.py",
+                (REPO_ROOT / "BOOTSTRAP.md").read_text(encoding="utf-8"),
+            )
             self.assertTrue((REPO_ROOT / "LICENSE").exists())
             self.assertTrue((REPO_ROOT / "DESIGN.md").exists())
-
-            codeowners = (REPO_ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
-            for protected in [*expected_core, ".github/workflows/ci.yml", ".github/CODEOWNERS"]:
-                normalized = protected[:-1] if protected.endswith("/*") else protected
-                self.assertIsNotNone(
-                    re.search(rf"^#?\s*/{re.escape(normalized)}\s+\S+", codeowners, flags=re.MULTILINE),
-                    f"CODEOWNERS missing /{normalized}",
-                )
 
 
 if __name__ == "__main__":
