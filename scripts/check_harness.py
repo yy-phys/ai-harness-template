@@ -21,6 +21,9 @@ def main() -> int:
     argv = sys.argv[1:]
     script_dir = Path(__file__).resolve().parent
     root = resolve_root(__file__, argv)
+    git_root_arg = next((a for a in argv if a.startswith("--git-root=")), None)
+    git_root = Path(git_root_arg[len("--git-root=") :]).resolve() if git_root_arg else None
+    staged_only = True if "--staged-only" in argv else None
     run_all = "--all" in argv
     only_arg = next((a for a in argv if a.startswith("--only=")), None)
     selected: list[str] | None = None
@@ -43,7 +46,7 @@ def main() -> int:
         "rules": lambda: check_rules(root, script_dir),
         "sdd": lambda: check_sdd(root, config),
         "trace": lambda: check_trace(root, config),
-        "migration-safety": lambda: check_migration_safety(root, config),
+        "migration-safety": lambda: check_migration_safety(root, config, git_root=git_root, staged_only=staged_only),
         "allow": lambda: check_allow_audit(root, config),
         "fitness": lambda: check_fitness(root, config),
         "custom": lambda: check_custom(root, config),

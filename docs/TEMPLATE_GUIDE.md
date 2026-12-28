@@ -46,10 +46,10 @@
 | `scripts/check_harness.py` | 7ステージ抽象ハーネス CLI 入口 | **Core Rules**（ロック） | 原則不変 |
 | `scripts/verify_task.py` | `verify.task` 単一プロセス直列ランナー（`--changed` / `<slice>` / `--review-surface` / `--eval-bundle`） | **Core Rules**（ロック） | 原則不変 |
 | `scripts/verify_full.py` | `verify.full` 単一プロセス直列ランナー | **Core Rules**（ロック） | 原則不変 |
-| `scripts/harness/*` | 共通モジュール（`common`, `config`, `protected_paths`, `stages_core`, `stages_audit`, `stage_fitness`, `review_surface`） | **Core Rules**（ロック） | 原則不変 |
+| `scripts/harness/*` | 共通モジュール（`models`, `common`, `config`, `protected_paths`, `stages_core`, `stages_audit`, `stage_fitness`, `review_surface`） | **Core Rules**（ロック） | 原則不変 |
 | `scripts/tests/*` | ゼロ依存 `unittest` 自己テスト | **Core Rules**（ロック） | 原則不変 |
 | `.githooks/pre-commit` | Core Rules ロック・未ステージ設定検査・`check_harness.py` 実行（`protected_paths.py` を単一の正本として参照） | **Core Rules**（ロック） | 原則不変 |
-| `.github/workflows/harness-guard.yml` | ハーネス自己テスト・Core ステージ検証・`fitness` Summary・PR 保護＆Review Surface | **Core Rules**（ロック） | 原則不変 |
+| `.github/workflows/harness-guard.yml` | ハーネス自己テスト・Core ステージ検証・`fitness` Summary・PR 保護＆Push/PR Review Surface | **Core Rules**（ロック） | 原則不変 |
 | `.github/workflows/ci.yml` | Gitleaks・プロジェクト足場検知・`verify:full` | **Project Config**（合意） | 構成変更時に更新 |
 
 ---
@@ -139,7 +139,7 @@ python3 scripts/verify_full.py
 }
 ```
 
-> `profile` は単一文字列（`"web-ui"` / `"backend-api"` / `"cli-tool"`）または複合構成時の非空配列（例: `["web-ui", "backend-api"]`）を指定できます。サーバ／クライアント等の実行・ビルド境界が分かれる構成では、`boundary.publicApiFiles` に境界ごとの公開契約ファイルを複数指定して分離できます。`security` スロットが不要な構成では `null` を設定すると自動で `[SKIP]` されます。ローカル環境で未導入だが CI では必須にしたい監査ツールには、`null` ではなく `"optionalInLocal": true`（未導入時のみローカル `[SKIP]`）または `"ciOnly": true`（CI 環境のみ実行）を指定できます。ラッパーコマンド経由で先頭バイナリの有無だけでは判定できない場合は、`"optionalInLocal": true` に副作用のない確認コマンド `"probeCmd"`（終了コード `0` のとき実行、非 `0` 時はローカル `[SKIP]`）を任意で併用できます。SQL ではなくコード系 ORM マイグレーションを採用する場合は、`docs/examples/check_code_migrations.py` を `scripts/project-checks/` へコピーして `customChecks` へ登録できます（最小の単体テスト併設を推奨）。
+> `profile` は単一文字列（`"web-ui"` / `"backend-api"` / `"cli-tool"`）または複合構成時の非空配列（例: `["web-ui", "backend-api"]`）を指定できます。サーバ／クライアント等の実行・ビルド境界が分かれる構成では、`boundary.publicApiFiles` に境界ごとの公開契約ファイルを複数指定して分離できます（変更頻度が高い HTTP ルーターや CLI ハンドラ等の外部入口ファイルと同居させると `verify:full` 昇格が増えるため、他スライス向け契約ファイルに限定します）。`security` スロットが不要な構成では `null` を設定すると自動で `[SKIP]` されます。ローカル環境で未導入だが CI では必須にしたい**外部依存の監査ツール（`security` 等）**には、`null` ではなく `"optionalInLocal": true`（未導入時のみローカル `[SKIP]`）または `"ciOnly": true`（CI 環境のみ実行）を指定できます（静的型検査・Linter には使わずローカル必須とします）。`harness.config.json`・`scripts/project-checks/`・`migrations/` 等は既定で自動昇格対象のため `verify.fullTriggerPaths` への重複列挙は不要です。また、マイグレーション追適用テスト（旧スキーマ＋既存データ）は最新までの適用済みリスト完全一致ではなく、対象バージョンの包含やスキーマ・データ整合で検証すると後続追加で壊れにくくなります。ラッパーコマンド経由で先頭バイナリの有無だけでは判定できない場合は、`"optionalInLocal": true` に副作用のない確認コマンド `"probeCmd"`（終了コード `0` のとき実行、非 `0` 時はローカル `[SKIP]`）を任意で併用できます。SQL ではなくコード系 ORM マイグレーションを採用する場合は、`docs/examples/check_code_migrations.py` を `scripts/project-checks/` へコピーして `customChecks` へ登録できます（最小の単体テスト併設を推奨）。
 
 ---
 

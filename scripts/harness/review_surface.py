@@ -191,7 +191,6 @@ def classify_changes(root: Path, changed_files: list[str], config: dict[str, Any
             b.get("sharedDomainDir"),
             b.get("appDir"),
             "scripts/project-checks",
-            ".ai-rules",
             *get_configured_trigger_paths(config),
         ]
         if is_configured(p) and normalize_rel_path(p)
@@ -203,6 +202,8 @@ def classify_changes(root: Path, changed_files: list[str], config: dict[str, Any
         else "docs/PRODUCT_SPEC.md"
     )
     full_trigger_exact = {
+        ".ai-rules/00-core-immutable.md",
+        ".ai-rules/10-project-config.md",
         "harness.config.json",
         "AGENTS.md",
         "DESIGN.md",
@@ -211,13 +212,20 @@ def classify_changes(root: Path, changed_files: list[str], config: dict[str, Any
         ".github/workflows/harness-guard.yml",
     }
 
+    changed_set = set(changed_files)
+    mutable_only_agents_sync = (
+        ".ai-rules/20-project-mutable.md" in changed_set
+        and ".ai-rules/00-core-immutable.md" not in changed_set
+        and ".ai-rules/10-project-config.md" not in changed_set
+    )
+
     full_reasons: list[str] = []
     slice_set: set[str] = set()
     api_exact = _get_public_api_files(config)
 
     for f in changed_files:
         if (
-            f in full_trigger_exact
+            (f in full_trigger_exact and not (f == "AGENTS.md" and mutable_only_agents_sync))
             or any(_matches_prefix(f, p) for p in full_trigger_dirs)
             or _is_public_api_file(f, slice_prefixes, api_exact)
             or AUTH_PATH_RE.search(f) is not None

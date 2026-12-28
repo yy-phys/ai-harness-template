@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -12,6 +11,8 @@ from typing import Any
 
 sys.dont_write_bytecode = True
 
+from harness.config import load_config
+from harness.models import StepResult
 from harness.common import (
     PLACEHOLDER_RE,
     append_metric,
@@ -42,7 +43,7 @@ def _is_slice_e2e_exempt(sl: str, e2e_exempt: set[str], name_to_rels: dict[str, 
     return bool(rels) and all(r in e2e_exempt for r in rels)
 
 
-def _execute(root: Path, name: str, cmd: str, dry_run: bool, step_results: list[dict[str, Any]]) -> dict[str, Any]:
+def _execute(root: Path, name: str, cmd: str, dry_run: bool, step_results: list[StepResult]) -> dict[str, Any]:
     if dry_run:
         print(f"[DRY-RUN] [{name}] {cmd}")
         return {"ok": True, "sec": 0.0}
@@ -176,13 +177,12 @@ def main() -> int:
             "英数字・ドット・ハイフン・アンダースコアのみで構成されたスライス名を指定してください",
         )
 
-    config_path = root / "harness.config.json"
-    if not config_path.exists():
-        return _fail("harness.config.json が存在しません", "テンプレートの harness.config.json を配置して初期化してください")
-    try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as err:
-        return _fail(f"harness.config.json のJSON構文エラー: {err}", "harness.config.json の構文を修正してください")
+    loaded = load_config(root)
+    if not loaded["ok"]:
+        for v in loaded["violations"]:
+            print(f"[FAIL:config] {v['msg']}\n  [FIX] {v['fix']}", file=sys.stderr)
+        return _fail("harness.config.json の設定検証に失敗しました", "上記の [FAIL:config] を解消してください")
+    config = loaded["config"]
 
     target_slices: list[str] = []
     if changed_mode:
@@ -248,7 +248,8 @@ def main() -> int:
         name_to_rels.setdefault(sl_info["name"], []).append(sl_info["relDir"])
     run_mode = "changed" if changed_mode else ("slice" if explicit_slice is not None else "default")
     started_all = time.monotonic()
-    step_results: list[dict[str, Any]] = []
+    step_results: list[StepResult] = []
+    skipped_steps: list[str] = []
 
     header = f" (slice: {', '.join(target_slices)})" if target_slices else " (all/default)"
     print(f"[verify:task] Start{header}{' [dry-run]' if dry_run else ''}")
@@ -276,6 +277,7 @@ def main() -> int:
             )
         skip_reason = should_skip_step_for_env(step, cmd_text, root)
         if skip_reason:
+            skipped_steps.append(name)
             print(f"[SKIP] {name} ({skip_reason})")
             continue
         if "{slice}" in cmd_text:
@@ -304,6 +306,7 @@ def main() -> int:
                             "exitCode": outcome["exitCode"],
                             "totalSec": round(time.monotonic() - started_all, 2),
                             "steps": step_results,
+                            **({"skippedSteps": skipped_steps} if skipped_steps else {}),
                         },
                         disabled=dry_run,
                     )
@@ -327,6 +330,7 @@ def main() -> int:
                         "exitCode": outcome["exitCode"],
                         "totalSec": round(time.monotonic() - started_all, 2),
                         "steps": step_results,
+                        **({"skippedSteps": skipped_steps} if skipped_steps else {}),
                     },
                     disabled=dry_run,
                 )
@@ -344,6 +348,7 @@ def main() -> int:
             "ok": True,
             "totalSec": total_sec,
             "steps": step_results,
+            **({"skippedSteps": skipped_steps} if skipped_steps else {}),
         },
         disabled=dry_run,
     )

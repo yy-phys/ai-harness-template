@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .models import AllowDirectiveResult, SliceInfo, SlicePatternFile
+
 PLACEHOLDER_RE = re.compile(r"\{\{[A-Z0-9_]+\}\}")
 NON_SOURCE_EXT_RE = re.compile(
     r"\.(?:md|json|lock|svg|png|jpg|jpeg|webp|gif|ico|woff|woff2|map|snap|pdf|zip)$",
@@ -17,8 +19,8 @@ NON_SOURCE_EXT_RE = re.compile(
 )
 MAX_FITNESS_FILE_BYTES = 512 * 1024
 
-DEFAULT_UNIT_TEST_REGEX = r"(?:_test\.py$|\.(?:test|spec)\.(?:ts|tsx|js|jsx)$)"
-DEFAULT_E2E_TEST_REGEX = r"(?:_e2e_test\.py$|\.e2e\.(?:ts|tsx|js|jsx)$)"
+DEFAULT_UNIT_TEST_REGEX = r"(?:(?:[_.]test|[_.]spec)\.[A-Za-z0-9]+$|Tests?\.[A-Za-z0-9]+$)"
+DEFAULT_E2E_TEST_REGEX = r"(?:[_.]e2e(?:[_.]test|[_.]spec)?\.[A-Za-z0-9]+$|E2eTests?\.[A-Za-z0-9]+$)"
 HARNESS_META_EXACT = frozenset({"harness.config.json", "AGENTS.md"})
 HARNESS_META_PREFIXES = (".ai-rules/", ".agents/skills/", "scripts/", ".github/")
 SHELL_BUILTINS = frozenset({"test", "[", "printf", "echo", "true", "false", "cd", "exit", ".", ":"})
@@ -191,8 +193,8 @@ def get_configured_slice_dirs(config: dict[str, Any]) -> list[str]:
     return seen
 
 
-def list_slices(root: Path, config: dict[str, Any]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+def list_slices(root: Path, config: dict[str, Any]) -> list[SliceInfo]:
+    out: list[SliceInfo] = []
     for root_rel in get_configured_slice_dirs(config):
         root_abs = root / root_rel
         for name in list_subdirs(root_abs):
@@ -263,12 +265,12 @@ def match_slice_from_patterns(rel_file: str, compiled: list[dict[str, Any]]) -> 
     return None
 
 
-def collect_slice_pattern_files(root: Path, config: dict[str, Any]) -> list[dict[str, Any]]:
+def collect_slice_pattern_files(root: Path, config: dict[str, Any]) -> list[SlicePatternFile]:
     patterns = compile_slice_path_patterns(config)
     if not patterns:
         return []
     seen: set[Path] = set()
-    out: list[dict[str, Any]] = []
+    out: list[SlicePatternFile] = []
     for item in patterns:
         static_prefix = item["staticPrefix"]
         start_dir = root / static_prefix if static_prefix else root
@@ -290,7 +292,7 @@ def collect_slice_pattern_files(root: Path, config: dict[str, Any]) -> list[dict
 
 def check_allow_directive(
     raw_lines: list[str], line_indices: list[int], comment_prefix: str = r"--|//"
-) -> dict[str, Any]:
+) -> AllowDirectiveResult:
     inline_re = re.compile(rf"(?:{comment_prefix})\s*harness-allow(?::(.*))?$")
     preceding_re = re.compile(rf"^\s*(?:{comment_prefix})\s*harness-allow(?::(.*))?$")
     inline_set = set(line_indices)

@@ -408,5 +408,55 @@ class TestFitnessAndTelemetry(unittest.TestCase):
             cleanup_workspace(root)
 
 
+    def test_skipped_local_steps_telemetry_and_fitness_warning(self) -> None:
+        from helpers import VERIFY_TASK
+
+        root = make_workspace(
+            {
+                "harness.config.json": json.dumps(
+                    base_config(
+                        {
+                            "verify": {
+                                "fullTriggerPaths": [],
+                                "task": [
+                                    {
+                                        "name": "mypy",
+                                        "cmd": "definitely-missing-mypy-xyz",
+                                        "optionalInLocal": True,
+                                    },
+                                    {
+                                        "name": "security",
+                                        "cmd": "definitely-missing-audit-xyz",
+                                        "optionalInLocal": True,
+                                    },
+                                    {"name": "unit", "cmd": f"{sys.executable} -c \"print('ok')\""},
+                                ],
+                                "full": [{"name": "all", "cmd": "true"}],
+                            }
+                        }
+                    )
+                ),
+            }
+        )
+        try:
+            env_local = {"CI": ""}
+            for _ in range(2):
+                res = run_py(VERIFY_TASK, root, [], env_local)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            metrics_lines = (root / ".harness/metrics.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(metrics_lines), 2)
+            last = json.loads(metrics_lines[-1])
+            self.assertEqual(last.get("skippedSteps"), ["mypy", "security"])
+
+            # fitness warns on repeated non-security skipped step ('mypy'), not 'security'
+            fit = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
+            self.assertEqual(fit.returncode, 0, fit.stderr)
+            self.assertIn("security 以外のステップが反復スキップされています: mypy(2回)", fit.stdout)
+            self.assertNotIn("security(2回)", fit.stdout)
+        finally:
+            cleanup_workspace(root)
+
+
 if __name__ == "__main__":
     unittest.main()

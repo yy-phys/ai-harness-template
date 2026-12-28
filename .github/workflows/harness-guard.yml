@@ -150,3 +150,57 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 scripts/verify_task.py --review-surface --github-summary --base="${BASE_SHA}"
+      - name: Summarize Core, Config & Review Surface on push
+        if: steps.state.outputs.initialized == 'true' && github.event_name == 'push'
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          base_ref=""
+          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            base_ref="$BEFORE_SHA"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            base_ref="HEAD~1"
+          else
+            echo "[Harness Guard] Initial push commit detected; skipping diff summary."
+            exit 0
+          fi
+          tmp_pp=""
+          cleanup_tmp() { [ -n "$tmp_pp" ] && rm -f "$tmp_pp"; }
+          trap cleanup_tmp EXIT
+          if git cat-file -e "${base_ref}:scripts/harness/protected_paths.py" 2>/dev/null; then
+            tmp_pp="$(mktemp)"
+            git show "${base_ref}:scripts/harness/protected_paths.py" > "$tmp_pp"
+            pp_script="$tmp_pp"
+          else
+            pp_script="scripts/harness/protected_paths.py"
+          fi
+          changed_list="$(git diff --no-renames --name-only "${base_ref}...HEAD")"
+          core_hits="$(printf '%s\n' "$changed_list" | python3 "$pp_script" --match=core)"
+          config_hits="$(printf '%s\n' "$changed_list" | python3 "$pp_script" --match=config)"
+          if [ -n "$core_hits" ]; then
+            echo "[Harness Guard] NOTICE: Push modifies Core Rules / harness file(s):"
+            printf '%s\n' "$core_hits" | sed 's/^/  - /'
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Core Rules / Harness Modified on Push (Verify Human Approval)"
+                echo ""
+                printf '%s\n' "$core_hits" | sed 's/^/- `/; s/$/`/'
+                echo ""
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          if [ -n "$config_hits" ]; then
+            echo "[Harness Guard] NOTICE: Push modifies Project Configuration file(s):"
+            printf '%s\n' "$config_hits" | sed 's/^/  - /'
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Project Configuration Changed on Push"
+                echo ""
+                printf '%s\n' "$config_hits" | sed 's/^/- `/; s/$/`/'
+                echo ""
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          python3 scripts/verify_task.py --review-surface --github-summary --base="${base_ref}"

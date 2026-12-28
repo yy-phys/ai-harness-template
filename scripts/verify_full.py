@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -11,6 +10,8 @@ from typing import Any
 
 sys.dont_write_bytecode = True
 
+from harness.config import load_config
+from harness.models import StepResult
 from harness.common import PLACEHOLDER_RE, append_metric, resolve_root, should_skip_step_for_env
 
 CHECK_HARNESS_CMD_RE = re.compile(r"\bcheck_harness\.py\b")
@@ -29,20 +30,20 @@ def main() -> int:
     dry_run = "--dry-run" in argv
     escalated_from_task = os.environ.get("HARNESS_ESCALATED_FROM_TASK") == "1"
 
-    config_path = root / "harness.config.json"
-    if not config_path.exists():
-        return _fail("harness.config.json が存在しません", "テンプレートの harness.config.json を配置して初期化してください")
-    try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as err:
-        return _fail(f"harness.config.json のJSON構文エラー: {err}", "harness.config.json の構文を修正してください")
+    loaded = load_config(root)
+    if not loaded["ok"]:
+        for v in loaded["violations"]:
+            print(f"[FAIL:config] {v['msg']}\n  [FIX] {v['fix']}", file=sys.stderr)
+        return _fail("harness.config.json の設定検証に失敗しました", "上記の [FAIL:config] を解消してください")
+    config = loaded["config"]
 
     steps = (config.get("verify") or {}).get("full")
     if not isinstance(steps, list) or not steps:
         return _fail("harness.config.json の verify.full が未設定です", "verify.full に検証ステップ配列を設定してください")
 
     started_all = time.monotonic()
-    step_results: list[dict[str, Any]] = []
+    step_results: list[StepResult] = []
+    skipped_steps: list[str] = []
     esc_flag = {"escalatedFromTask": True} if escalated_from_task else {}
     print(f"[verify:full] Start{' [dry-run]' if dry_run else ''}")
 
@@ -66,6 +67,7 @@ def main() -> int:
             )
         skip_reason = should_skip_step_for_env(step, cmd_text, root)
         if skip_reason:
+            skipped_steps.append(name)
             print(f"[SKIP] {name} ({skip_reason})")
             continue
         if dry_run:
@@ -95,6 +97,7 @@ def main() -> int:
                     "exitCode": 1,
                     "totalSec": round(time.monotonic() - started_all, 2),
                     "steps": step_results,
+                    **({"skippedSteps": skipped_steps} if skipped_steps else {}),
                 },
                 disabled=dry_run,
             )
@@ -114,6 +117,7 @@ def main() -> int:
                     "exitCode": proc.returncode,
                     "totalSec": round(time.monotonic() - started_all, 2),
                     "steps": step_results,
+                    **({"skippedSteps": skipped_steps} if skipped_steps else {}),
                 },
                 disabled=dry_run,
             )
@@ -134,6 +138,7 @@ def main() -> int:
             "ok": True,
             "totalSec": total_sec,
             "steps": step_results,
+            **({"skippedSteps": skipped_steps} if skipped_steps else {}),
         },
         disabled=dry_run,
     )

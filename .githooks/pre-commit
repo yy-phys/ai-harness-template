@@ -90,7 +90,7 @@ if [ -n "$other_unstaged" ]; then
   echo "[pre-commit] NOTICE: Unstaged working-tree changes detected; validating staged snapshot for rules/sdd/trace/migration-safety/allow." >&2
   tmp_tree="$(mktemp -d)"
   git checkout-index --all --prefix="$tmp_tree/"
-  HARNESS_NO_TELEMETRY=1 PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_harness.py --root="$tmp_tree" --only=rules,sdd,trace,migration-safety,allow
+  HARNESS_GIT_ROOT="$PWD" HARNESS_STAGED_ONLY=1 HARNESS_NO_TELEMETRY=1 PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_harness.py --root="$tmp_tree" --only=rules,sdd,trace,migration-safety,allow
   PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_harness.py --only=fitness,custom
 else
   PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_harness.py

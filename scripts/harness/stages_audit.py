@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
 from typing import Any
 
+from .models import AllowEntry, StageResult, Violation
 from .common import (
     MAX_FITNESS_FILE_BYTES,
     NON_SOURCE_EXT_RE,
@@ -87,27 +89,36 @@ def strip_sql_comments_and_strings(source: str) -> str:
 
 
 def _check_migration_immutability(
-    root: Path, candidate_dirs: list[str]
-) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
-    if not (root / ".git").exists() or not candidate_dirs:
+    root: Path,
+    candidate_dirs: list[str],
+    git_root: Path | None = None,
+    staged_only: bool = False,
+) -> tuple[list[Violation], list[AllowEntry]]:
+    repo_root = git_root if git_root is not None else root
+    if not (repo_root / ".git").exists() or not candidate_dirs:
         return [], []
     head_chk = subprocess.run(
         ["git", "rev-parse", "--verify", "HEAD"],
-        cwd=str(root),
+        cwd=str(repo_root),
         capture_output=True,
         text=True,
     )
     if head_chk.returncode != 0:
         return [], []
 
+    diff_arg_sets: tuple[list[str], ...] = (
+        (["diff", "--cached", "--diff-filter=MD", "--name-status", "HEAD"],)
+        if staged_only
+        else (
+            ["diff", "--diff-filter=MD", "--name-status", "HEAD"],
+            ["diff", "--cached", "--diff-filter=MD", "--name-status", "HEAD"],
+        )
+    )
     changed: dict[str, str] = {}
-    for diff_args in (
-        ["diff", "--diff-filter=MD", "--name-status", "HEAD"],
-        ["diff", "--cached", "--diff-filter=MD", "--name-status", "HEAD"],
-    ):
+    for diff_args in diff_arg_sets:
         proc = subprocess.run(
             ["git", "-c", "core.quotepath=false", *diff_args],
-            cwd=str(root),
+            cwd=str(repo_root),
             capture_output=True,
             text=True,
         )
@@ -182,7 +193,12 @@ def _check_migration_immutability(
     return violations, allows
 
 
-def check_migration_safety(root: Path, config: dict[str, Any]) -> dict[str, Any]:
+def check_migration_safety(
+    root: Path,
+    config: dict[str, Any],
+    git_root: Path | None = None,
+    staged_only: bool | None = None,
+) -> StageResult:
     ms = config.get("migrationSafety") or {}
     if isinstance(ms, dict) and ms.get("enabled") is False:
         return {"violations": [], "skipped": "migrationSafety 無効のためスキップ"}
@@ -193,7 +209,12 @@ def check_migration_safety(root: Path, config: dict[str, Any]) -> dict[str, Any]
     violations: list[dict[str, str]] = []
     allows: list[dict[str, Any]] = []
     if check_immutability:
-        imm_violations, imm_allows = _check_migration_immutability(root, candidate_dirs)
+        env_git_root = os.environ.get("HARNESS_GIT_ROOT")
+        effective_git_root = git_root if git_root is not None else (Path(env_git_root).resolve() if env_git_root else root)
+        effective_staged = staged_only if staged_only is not None else (os.environ.get("HARNESS_STAGED_ONLY") == "1")
+        imm_violations, imm_allows = _check_migration_immutability(
+            root, candidate_dirs, git_root=effective_git_root, staged_only=effective_staged
+        )
         violations.extend(imm_violations)
         allows.extend(imm_allows)
 
@@ -302,7 +323,7 @@ def check_migration_safety(root: Path, config: dict[str, Any]) -> dict[str, Any]
     return {"violations": violations, "allows": dedup_allows}
 
 
-def check_allow_audit(root: Path, config: dict[str, Any]) -> dict[str, Any]:
+def check_allow_audit(root: Path, config: dict[str, Any]) -> StageResult:
     b = config.get("boundary") or {}
     sdd = config.get("sdd") or {}
     f = config.get("fitness") if isinstance(config.get("fitness"), dict) else {}

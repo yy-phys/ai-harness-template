@@ -12,7 +12,14 @@ from helpers import SCRIPTS_DIR, base_config, cleanup_workspace, make_workspace
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from harness.common import check_allow_directive, is_harness_meta_path, should_skip_step_for_env
+import re
+from harness.common import (
+    DEFAULT_E2E_TEST_REGEX,
+    DEFAULT_UNIT_TEST_REGEX,
+    check_allow_directive,
+    is_harness_meta_path,
+    should_skip_step_for_env,
+)
 from harness.config import get_profile, get_profiles, has_profile, validate_config, validate_profile_value
 from harness.protected_paths import CORE_PROTECTED_PATHS, PROJECT_CONFIG_PATHS, filter_protected, matches_pattern
 from harness.review_surface import ALLOW_ADD_RE, classify_changes
@@ -132,6 +139,27 @@ class TestUnitCore(unittest.TestCase):
                 full_reasons,
                 ["apps/web/features/tasks/index.ts", "security/rbac/policy.py", ".github/workflows/harness-guard.yml"],
             )
+
+            # Updating only 20-project-mutable.md + synced AGENTS.md does not escalate to verify:full
+            mut_reasons, _ = classify_changes(root, [".ai-rules/20-project-mutable.md", "AGENTS.md"], cfg)
+            self.assertEqual(mut_reasons, [])
+            # Updating 10-project-config.md + AGENTS.md or AGENTS.md alone still escalates
+            cfg_reasons, _ = classify_changes(root, [".ai-rules/10-project-config.md", "AGENTS.md"], cfg)
+            self.assertEqual(cfg_reasons, [".ai-rules/10-project-config.md", "AGENTS.md"])
+            direct_agents, _ = classify_changes(root, ["AGENTS.md"], cfg)
+            self.assertEqual(direct_agents, ["AGENTS.md"])
+
+            # Language-agnostic default test regexes
+            u_re = re.compile(DEFAULT_UNIT_TEST_REGEX)
+            e_re = re.compile(DEFAULT_E2E_TEST_REGEX)
+            for name in ("tasks_test.py", "tasks_test.go", "tasks.test.ts", "tasks.spec.tsx", "tasks_spec.rb", "TasksTest.java", "TasksTests.cs"):
+                self.assertIsNotNone(u_re.search(name), name)
+                self.assertIsNone(e_re.search(name), name)
+            for name in ("tasks_e2e_test.py", "tasks.e2e.ts", "tasks_e2e.go", "TasksE2eTest.java"):
+                self.assertIsNotNone(e_re.search(name), name)
+            for non_test in ("index.ts", "service.py", "contest.go", "latest.ts", "SPEC.md"):
+                self.assertIsNone(u_re.search(non_test), non_test)
+                self.assertIsNone(e_re.search(non_test), non_test)
         finally:
             cleanup_workspace(root)
 

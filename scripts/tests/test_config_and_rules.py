@@ -15,6 +15,8 @@ from helpers import (
     REPO_ROOT,
     SCRIPTS_DIR,
     SYNC_AI_RULES,
+    VERIFY_FULL,
+    VERIFY_TASK,
     base_config,
     cleanup_workspace,
     make_workspace,
@@ -51,6 +53,11 @@ class TestConfigAndRules(unittest.TestCase):
                     "unknownFitnessKey": True,
                 },
                 "telemetry": {"enabled": "yes", "unknownTelemetryKey": True},
+                "customChecks": [{"name": "ok", "cmd": "true", "unknownCustomKey": 1}],
+                "verify": {
+                    "task": [{"name": "unit", "cmd": "true", "optionalInlocal": True, "skipIfE2eExempt": "yes"}],
+                    "full": [{"name": "sec", "cmd": "true", "cmdWhenNoSlice": "not-allowed-in-full"}],
+                },
             }
         )
         cfg["unknownTopKey"] = True
@@ -72,8 +79,19 @@ class TestConfigAndRules(unittest.TestCase):
                 r"'fitness' に未知のキー 'unknownFitnessKey'",
                 r"'telemetry\.enabled'",
                 r"'telemetry' に未知のキー 'unknownTelemetryKey'",
+                r"'customChecks\[0\]' に未知のキー 'unknownCustomKey'",
+                r"'verify\.task\[0\]' に未知のキー 'optionalInlocal'",
+                r"'verify\.task\[0\]\.skipIfE2eExempt'",
+                r"'verify\.full\[0\]' に未知のキー 'cmdWhenNoSlice'",
             ):
                 self.assertRegex(res.stderr, pattern)
+
+            vt_fail = run_inproc(VERIFY_TASK, root, ["--dry-run"])
+            self.assertEqual(vt_fail.returncode, 1)
+            self.assertIn("unknownTopKey", vt_fail.stderr)
+            vf_fail = run_inproc(VERIFY_FULL, root, ["--dry-run"])
+            self.assertEqual(vf_fail.returncode, 1)
+            self.assertIn("unknownTopKey", vf_fail.stderr)
 
             write_json(root / "harness.config.json", base_config({"fitness": False, "telemetry": False}))
             short = run_inproc(CHECK_HARNESS, root, ["--only=fitness"])
@@ -253,6 +271,22 @@ class TestConfigAndRules(unittest.TestCase):
             partial_ok = run_git(root, ["commit", "-m", "feat: tasks"])
             self.assertEqual(partial_ok.returncode, 0, partial_ok.stderr)
             self.assertTrue((sl / "wip.ts").exists())
+
+            # Partial stage with unstaged files still blocks committed SQL migration modification
+            mig = root / "migrations/0001_init.sql"
+            mig.parent.mkdir(parents=True, exist_ok=True)
+            mig.write_text("CREATE TABLE items (id INT PRIMARY KEY);\n", encoding="utf-8")
+            self.assertEqual(run_git(root, ["add", "migrations/0001_init.sql"]).returncode, 0)
+            mig_init_ok = run_git(root, ["commit", "-m", "feat: add migration"])
+            self.assertEqual(mig_init_ok.returncode, 0, mig_init_ok.stderr)
+
+            mig.write_text("CREATE TABLE items (id INT PRIMARY KEY, name TEXT);\n", encoding="utf-8")
+            self.assertEqual(run_git(root, ["add", "migrations/0001_init.sql"]).returncode, 0)
+            # wip.ts remains untracked/unstaged so pre-commit takes the tmp_tree staged-snapshot branch
+            mig_mod_fail = run_git(root, ["commit", "-m", "chore: mutate committed migration"])
+            self.assertEqual(mig_mod_fail.returncode, 1)
+            self.assertIn("確定済みマイグレーションファイルが改変されています", mig_mod_fail.stderr)
+            self.assertEqual(run_git(root, ["reset", "--hard", "HEAD"]).returncode, 0)
 
             # ALLOW_IMMUTABLE_EDIT=1 still runs check_harness (unsynced AGENTS.md rejected)
             (root / ".ai-rules/00-core-immutable.md").write_text("# Core\n- intentional\n", encoding="utf-8")

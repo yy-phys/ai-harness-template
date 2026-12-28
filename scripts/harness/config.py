@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .common import PLACEHOLDER_RE, is_configured
+from .models import ConfigLoadResult, Violation
 
 VALID_PROFILES = ("web-ui", "backend-api", "cli-tool")
 
@@ -144,6 +145,62 @@ SECTIONS: dict[str, dict[str, tuple[str, Callable[[object], bool]]]] = {
 
 BOOL_SHORTHAND_SECTIONS = frozenset({"trace", "fitness", "telemetry"})
 
+CUSTOM_CHECK_FIELDS: dict[str, tuple[str, Callable[[object], bool]]] = {
+    "name": ("string", is_str),
+    "cmd": ("string|null", is_str_or_none),
+}
+
+VERIFY_FULL_STEP_FIELDS: dict[str, tuple[str, Callable[[object], bool]]] = {
+    "name": ("string", is_str),
+    "cmd": ("string|null", is_str_or_none),
+    "optionalInLocal": ("boolean", is_bool),
+    "ciOnly": ("boolean", is_bool),
+    "probeCmd": ("string|null", is_str_or_none),
+}
+
+VERIFY_TASK_STEP_FIELDS: dict[str, tuple[str, Callable[[object], bool]]] = {
+    **VERIFY_FULL_STEP_FIELDS,
+    "cmdWhenNoSlice": ("string|null", is_str_or_none),
+    "skipIfE2eExempt": ("boolean", is_bool),
+}
+
+
+def _validate_step_list(
+    items: list[object],
+    label: str,
+    field_spec: dict[str, tuple[str, Callable[[object], bool]]],
+    violations: list[Violation],
+) -> None:
+    allowed_keys = ", ".join(field_spec.keys())
+    for idx, item in enumerate(items):
+        if isinstance(item, str):
+            continue
+        if not isinstance(item, dict):
+            violations.append(
+                {
+                    "msg": f"harness.config.json の '{label}[{idx}]' は string またはオブジェクトである必要があります",
+                    "fix": f"harness.config.json の '{label}[{idx}]' をコマンド文字列またはステップオブジェクトで記述してください",
+                }
+            )
+            continue
+        for k, v in item.items():
+            if k not in field_spec:
+                violations.append(
+                    {
+                        "msg": f"harness.config.json の '{label}[{idx}]' に未知のキー '{k}' があります",
+                        "fix": f"タイポを確認してください（{label} の有効キー: {allowed_keys}）",
+                    }
+                )
+                continue
+            expected, check_fn = field_spec[k]
+            if not check_fn(v):
+                violations.append(
+                    {
+                        "msg": f"harness.config.json の '{label}[{idx}].{k}' は {expected} である必要があります",
+                        "fix": f"harness.config.json の '{label}[{idx}].{k}' を {expected} 形式で設定してください",
+                    }
+                )
+
 
 def validate_profile_value(profile_val: object, is_init_required: bool = False) -> str | None:
     allowed = " | ".join(VALID_PROFILES)
@@ -190,8 +247,8 @@ def get_profile(config: dict[str, Any]) -> str:
     return get_profiles(config)[0]
 
 
-def validate_config(config: object) -> list[dict[str, str]]:
-    violations: list[dict[str, str]] = []
+def validate_config(config: object) -> list[Violation]:
+    violations: list[Violation] = []
     if not isinstance(config, dict):
         return [
             {
@@ -229,13 +286,16 @@ def validate_config(config: object) -> list[dict[str, str]]:
                 }
             )
 
-    if "customChecks" in config and not isinstance(config["customChecks"], list):
-        violations.append(
-            {
-                "msg": "harness.config.json の 'customChecks' は array である必要があります",
-                "fix": "harness.config.json の 'customChecks' を配列形式で設定してください",
-            }
-        )
+    if "customChecks" in config:
+        if not isinstance(config["customChecks"], list):
+            violations.append(
+                {
+                    "msg": "harness.config.json の 'customChecks' は array である必要があります",
+                    "fix": "harness.config.json の 'customChecks' を配列形式で設定してください",
+                }
+            )
+        else:
+            _validate_step_list(config["customChecks"], "customChecks", CUSTOM_CHECK_FIELDS, violations)
 
     for section, field_spec in SECTIONS.items():
         if section not in config or config[section] is None:
@@ -270,10 +330,17 @@ def validate_config(config: object) -> list[dict[str, str]]:
                     }
                 )
 
+    verify = config.get("verify")
+    if isinstance(verify, dict):
+        if isinstance(verify.get("task"), list):
+            _validate_step_list(verify["task"], "verify.task", VERIFY_TASK_STEP_FIELDS, violations)
+        if isinstance(verify.get("full"), list):
+            _validate_step_list(verify["full"], "verify.full", VERIFY_FULL_STEP_FIELDS, violations)
+
     return violations
 
 
-def load_config(root: Path) -> dict[str, Any]:
+def load_config(root: Path) -> ConfigLoadResult:
     config_path = root / "harness.config.json"
     if not config_path.exists():
         return {

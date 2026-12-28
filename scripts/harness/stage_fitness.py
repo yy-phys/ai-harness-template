@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from .models import StageResult, Violation
 from .common import (
     DEFAULT_E2E_TEST_REGEX,
     DEFAULT_UNIT_TEST_REGEX,
@@ -157,7 +158,34 @@ def _check_repeated_failures(
     return findings, infos
 
 
-def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
+def _check_skipped_local_steps(entries: list[dict[str, Any]]) -> dict[str, str] | None:
+    recent = [
+        e
+        for e in entries
+        if e.get("tool") in ("verify-task", "verify-full")
+        and e.get("escalated") is not True
+    ][-5:]
+    if not recent:
+        return None
+    counts: dict[str, int] = {}
+    for e in recent:
+        skipped = e.get("skippedSteps")
+        if not isinstance(skipped, list):
+            continue
+        for step in skipped:
+            if isinstance(step, str) and step and step != "security":
+                counts[step] = counts.get(step, 0) + 1
+    repeated = {name: c for name, c in counts.items() if c >= 2}
+    if not repeated:
+        return None
+    detail = ", ".join(f"{name}({c}回)" for name, c in sorted(repeated.items(), key=lambda kv: kv[1], reverse=True)[:3])
+    return {
+        "msg": f"直近のローカル検証で security 以外のステップが反復スキップされています: {detail}",
+        "fix": "optionalInLocal / ciOnly は外部依存の監査（security 等）に限定し、静的型検査・Linter はローカル環境へ導入して必須実行してください",
+    }
+
+
+def check_fitness(root: Path, config: dict[str, Any]) -> StageResult:
     raw_f = config.get("fitness")
     if raw_f is False or (isinstance(raw_f, dict) and raw_f.get("enabled") is False):
         return {"violations": [], "warnings": [], "infos": [], "skipped": "fitness 無効のためスキップ"}
@@ -352,6 +380,9 @@ def check_fitness(root: Path, config: dict[str, Any]) -> dict[str, Any]:
         rep_findings, rep_infos = _check_repeated_failures(entries, rep_fail_threshold, recovery_passes)
         findings.extend(rep_findings)
         infos.extend(rep_infos)
+        skip_finding = _check_skipped_local_steps(entries)
+        if skip_finding:
+            findings.append(skip_finding)
 
     # 6. Git co-change hotspots
     slice_prefixes = [f"{d}/" for d in get_configured_slice_dirs(config)]

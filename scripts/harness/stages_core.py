@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .models import StageResult, Violation
 from .common import (
     DEFAULT_E2E_TEST_REGEX,
     DEFAULT_UNIT_TEST_REGEX,
@@ -19,7 +20,7 @@ from .common import (
 )
 
 
-def check_rules(root: Path, script_dir: Path) -> dict[str, Any]:
+def check_rules(root: Path, script_dir: Path) -> StageResult:
     local_sync = root / "scripts" / "sync_ai_rules.py"
     sync_script = local_sync if local_sync.exists() else script_dir / "sync_ai_rules.py"
     env = dict(os.environ)
@@ -86,7 +87,7 @@ def collect_slice_tests(root: Path, slice_abs: Path, slice_name: str, sdd: dict[
     return {"unitFiles": unit_files, "e2eFiles": e2e_files, "allTestFiles": all_files}
 
 
-def check_sdd(root: Path, config: dict[str, Any]) -> dict[str, Any]:
+def check_sdd(root: Path, config: dict[str, Any]) -> StageResult:
     slice_dirs = get_configured_slice_dirs(config)
     if not slice_dirs:
         return {"violations": [], "skipped": "boundary.sliceDir / boundary.sliceDirs 未設定のためスキップ"}
@@ -169,7 +170,7 @@ def check_sdd(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     return {"violations": violations}
 
 
-def check_trace(root: Path, config: dict[str, Any]) -> dict[str, Any]:
+def check_trace(root: Path, config: dict[str, Any]) -> StageResult:
     tr = config.get("trace")
     enabled = tr is True or (isinstance(tr, dict) and tr.get("enabled") is True)
     if not enabled:
@@ -320,7 +321,7 @@ def check_trace(root: Path, config: dict[str, Any]) -> dict[str, Any]:
     return {"violations": violations}
 
 
-def check_custom(root: Path, config: dict[str, Any]) -> dict[str, Any]:
+def check_custom(root: Path, config: dict[str, Any]) -> StageResult:
     checks = config.get("customChecks")
     if not isinstance(checks, list) or not checks:
         return {"violations": [], "skipped": "customChecks 未設定のためスキップ"}

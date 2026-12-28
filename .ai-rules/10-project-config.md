@@ -2,18 +2,15 @@
 # プロジェクト設定（Project Configuration）
 
 > 本ファイルはプロジェクト固有の確定設定を定義する。制約の追加・強化は自律反映（Review Surface で可視化）できるが、技術スタック変更・制約緩和・CIゲート変更は `00` に従い「変更理由・影響範囲・戻し方」を事前合意のうえ更新する。変更後は `python3 scripts/sync_ai_rules.py` で `AGENTS.md` へ同期する。
+> プロファイル・ディレクトリ境界（`boundary.*`）・E2E 除外スライス（`sdd.e2eExemptSlices`）・検証コマンド（`verify.*`）の機械的な正本は `harness.config.json` とし、本ファイルには二重転記しない。
 
-## 環境・プロファイル・依存
-- **プロファイル（`web-ui` / `backend-api` / `cli-tool`、複合構成時は配列指定可）:** {{PROJECT_PROFILE}}
+## 環境・依存
 - **技術スタック:** {{TECH_STACK}}
 - **使用AIエージェント:** {{AI_AGENT}}
 - **依存管理・タスクランナー:** {{PACKAGE_MANAGER_AND_PINNED_VERSIONS}}
 
-## ディレクトリ・境界・仕様
-- **スライス配置先（`boundary.sliceDir` / `sliceDirs` / `slicePathPatterns`）:** {{SLICE_DIR}}
-- **Public API・境界強制方針（言語ネイティブ機構＋`boundary.publicApiFiles`）:** {{PUBLIC_API_AND_BOUNDARY_GUARD}}
-- **共有ドメイン領域:** {{SHARED_DOMAIN_DIR}}
-- **共有UI・デザイントークン領域（`backend-api` / `cli-tool` は `該当なし`）:** {{SHARED_UI_AND_THEME_DIR}}
+## 境界・仕様・カタログ
+- **Public API・境界強制方針（言語ネイティブ機構。対象パス・ファイル名は `harness.config.json` の `boundary` を正本とする）:** {{PUBLIC_API_AND_BOUNDARY_GUARD}}
 - **共有UIカタログ（`backend-api` / `cli-tool` は `該当なし`）:** {{SHARED_UI_CATALOG_PATH}}
 - **Skills 配置先（標準）:** `.agents/skills/`（Core 4本＋Project/Temporary Skills、総数目安5〜10個以内）
 - **編集禁止領域:** {{READONLY_PATHS}}
@@ -25,13 +22,12 @@
 - **外部アセット / CDN ポリシー（例: 外部CDN禁止・ローカル同梱のみ / 許可ドメイン限定）:** {{EXTERNAL_ASSET_CDN_POLICY}}
 
 ## テスト・外部境界E2E構成
-- **テスト・E2Eツールと配置先（`web-ui` は `.agents/skills/web-ui-quality/SKILL.md` 準拠）:** {{TEST_AND_E2E_TOOLS_AND_PATHS}}
+- **テスト・E2Eツールと配置先（`web-ui` は `.agents/skills/web-ui-quality/SKILL.md` 準拠。除外スライスは `harness.config.json` の `sdd.e2eExemptSlices` を正本とする）:** {{TEST_AND_E2E_TOOLS_AND_PATHS}}
 - **E2E共通ヘルパー／監視方針:** {{E2E_COMMON_HELPER_PATH_AND_POLICY}}
-- **E2E除外スライス（純粋ドメイン/内部専用のみ）:** {{E2E_EXEMPT_SLICES_OR_NONE}}
 - **テスト環境分離・デバッグ（テスト用DB・サーバ自動起動・トレース・実行分離方針）:** {{E2E_ENV_ISOLATION_AND_TRACE_POLICY}}
 
 ## 検証コマンド（Python 3 標準ライブラリのみ・単一プロセス直列ランナー）
-- 各ステップの実コマンドは `harness.config.json` の `verify` を唯一の真実とする（確認は `--dry-run`、変更面分類は `--review-surface`）。
+- 各ステップの実コマンドは `harness.config.json` の `verify` を唯一の正本とする（確認は `--dry-run`、変更面分類は `--review-surface`）。
 - `check:harness`: `python3 scripts/check_harness.py`（部分: `--only=<stage>`、全件: `--all`、構造適性のみ: `--only=fitness`）
 - `verify:task`: `python3 scripts/verify_task.py [slice | --changed]` ／ `verify:full`: `python3 scripts/verify_full.py`
 
