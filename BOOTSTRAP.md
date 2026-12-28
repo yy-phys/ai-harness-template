@@ -36,7 +36,7 @@
 合意内容を各ファイルへ反映する（既に初期化済み・ユーザー編集済みの箇所は保持する）。
 1. **`.ai-rules/10-project-config.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` を確定値へ置換する。
 2. **`harness.config.json`:** `"_initRequired": true` を削除し、`profile` と全 `{{...}}` を確定値へ置換する（不要ステップは `null`）。
-3. **`.github/workflows/ci.yml`:** `# INIT_REQUIRED` を削除し、全 `{{...}}` を確定値へ置換する。
+3. **`.github/workflows/ci.yml`:** `# INIT_REQUIRED` を削除し、全 `{{...}}` を確定値へ置換する。ツールチェーン導入は単一の `run:` シェルへ押し込まず、採用スタックの公式セットアップ Action（`uses:`・バージョン固定）を含むステップ群へ差し替える（不要な E2E 導入ステップは削除可）。
 4. **`docs/PRODUCT_SPEC.md`:** `<!-- INIT_REQUIRED -->` と全 `{{...}}` をプロダクト概要で埋める（技術規約は書かない）。
 5. **`DESIGN.md`:**
    - `profile` に `web-ui` を含む場合: `<!-- INIT_REQUIRED -->` が残っていれば、`awesome-design-md` 選定結果等を反映した7セクションで埋める（持ち込み `DESIGN.md` は自アプリ向け調整のみ）。

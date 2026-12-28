@@ -72,11 +72,14 @@ jobs:
         with:
           python-version: "{{CI_PYTHON_VERSION}}"
 
+      # Replace this step with official toolchain setup action(s) (`uses:`) with pinned versions
+      # and dependency installation steps for your stack instead of packing installers into one shell step.
       - name: Setup application toolchain and install dependencies
         shell: bash
         run: |
           {{CI_INSTALL_CMD}}
 
+      # Replace with official action(s)/commands for your E2E stack, or remove this step if E2E is not needed.
       - name: Install E2E dependencies (if applicable)
         shell: bash
         run: |
