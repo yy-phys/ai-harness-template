@@ -19,6 +19,10 @@
     "requireE2eTest": true,
     "e2eExemptSlices": []
   },
+  "migrationSafety": {
+    "enabled": true,
+    "dirs": ["migrations", "db/migrations"]
+  },
   "customChecks": [],
   "fitness": {
     "enabled": true
