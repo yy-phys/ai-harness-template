@@ -19,7 +19,6 @@
   2. **Review Surface 自動分離と多言語 `trace`:** 仕様・公開契約/DB・認可/設定/Skills（`harness-allow`）・仕様変更なき既存テストの期待値弱体化・削除（純粋追記は除外）を自動分離します。`trace.enabled: true` で `SPEC.md` の `AC-01`... とテストの双方向網羅を機械保証します。
   3. **コードと同居し常に最新化する機能仕様（`SPEC.md`）:** `docs/PRODUCT_SPEC.md` には目的・データ不変条件・横断業務ルールのみ記載し、画面/コマンド/スライス一覧の二重管理を排除します。
   4. **変更の影響範囲を局所化するスライス構造:** 日常変更は対象スライス配下（または `boundary.slicePathPatterns`）で完結させます。
-- **動作前提:** **POSIX 環境（Linux / macOS / WSL）＋ Python 3.9+（標準ライブラリのみ）**
 
 ---
 
@@ -63,7 +62,10 @@
 3. **`trace`（`trace.enabled: true` 時）:** 各スライス `SPEC.md` の `AC-01`... とテストファイルの双方向網羅突合（未検証 AC・孤児 AC 参照を検出。1テスト複数 AC・複数テスト同一 AC も可。`trace.extraTestDirs` 設定時は複数スライス横断テストからの `<slice>:AC-01` / `<slice>/AC-01` 明示参照およびプロジェクト内一意 ID 参照も計上）
 4. **`migration-safety`:** SQL マイグレーションの破壊的 DDL・`DEFAULT` なし `NOT NULL` カラム追加に加え、Git 管理下の確定済み SQL ファイルの改変・削除をブロック（`migrationSafety.checkImmutability` 既定 `true`、改変のみ先頭5行以内の `-- harness-allow: <5文字以上の理由>` で例外可）
 5. **`allow`:** 全ソース（スライス・共有領域・`appDir`・テストDir・`fitness.extraDirs`・`boundary.slicePathPatterns`、`.sql` と非ソース除外）のコメント形式 `harness-allow` を走査し、理由5文字未満ブロック・有効例外一覧・`allowCount` 反映
-6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:** スライス数・スライス内ファイル数（テストファイル除外）・単一ファイル行数（既定 800 行、テストファイル除外、`appDir`・`extraDirs`・`slicePathPatterns` 含む）・共有領域比率（テストファイル除外）・`.harness/metrics.jsonl`（遅延・昇格率〔成功完了ラン `ok: true` のみ・ハーネス構成変更のみの昇格を除外〕・直接 `verify:full` 実行比率〔成功完了ラン `ok: true` のみ・既定 `maxDirectFullRate: 0.8`〕・ツール別窓＋3段階回復減衰〔既定 `failureRecoveryPasses: 2`、回復中 `[INFO]` 表示〕付き同一失敗反復）・Git ホットスポット（`sliceDirs`＋`slicePathPatterns`）・`20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）。立ち上げ期や横断仕様変更・マイグレーションが連続する期間は一時的に昇格率や同時変更の `[WARN]` が出やすいが、ブロックしない観察シグナルとして扱い、定常開発期に入っても継続する場合に `architecture-evolution` で構造対処します
+6. **`fitness`（既定有効・`[WARN]` 出力、`failOnWarn: true` でブロック化可）:**
+   - **構造指標（テストファイル除外）:** スライス数・スライス内ファイル数・単一ファイル行数（既定 800 行、`appDir`・`extraDirs`・`slicePathPatterns` 含む）・共有領域比率
+   - **実行履歴・Git 指標:** `.harness/metrics.jsonl` の遅延・昇格率（成功完了ラン `ok: true` のみ・ハーネス構成変更のみの昇格を除外）・直接 `verify:full` 実行比率（成功完了ラン `ok: true` のみ・既定 `maxDirectFullRate: 0.8`）・ツール別窓＋3段階回復減衰（既定 `failureRecoveryPasses: 2`、回復中 `[INFO]` 表示）付き同一失敗反復・Git ホットスポット（`sliceDirs`＋`slicePathPatterns`）
+   - **剪定センサーと運用:** `20-project-mutable.md` 行数（既定警告 35 行）・`.agents/skills/` 総数（既定警告 10 個）。立ち上げ期や横断仕様変更・マイグレーションが連続する期間は一時的に昇格率や同時変更の `[WARN]` が出やすいが、ブロックしない観察シグナルとして扱い、定常開発期に入っても継続する場合に `architecture-evolution` で構造対処します
 7. **`custom`:** `harness.config.json` の `customChecks`（`scripts/project-checks/*`）を順次実行。境界分離・認可・テスト衛生を担うネイティブ Linter ルールと合わせ、サイレント劣化を防ぐ**負の回帰テスト（1〜2件）**を併設する
 
 ---
