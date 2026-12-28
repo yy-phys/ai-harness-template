@@ -105,6 +105,10 @@ python3 scripts/verify_full.py
     "requireE2eTest": true,
     "e2eExemptSlices": []
   },
+  "migrationSafety": {
+    "enabled": true,
+    "dirs": ["migrations", "db/migrations"]
+  },
   "customChecks": [
     { "name": "<check-name>", "cmd": "python3 scripts/project-checks/<check-script>.py" }
   ],
