@@ -193,17 +193,36 @@ def get_configured_slice_dirs(config: dict[str, Any]) -> list[str]:
     return seen
 
 
+def _has_meaningful_files(dir_path: Path) -> bool:
+    if not dir_path.exists() or not dir_path.is_dir():
+        return False
+    for entry in dir_path.iterdir():
+        if entry.name.startswith("."):
+            continue
+        if entry.is_dir():
+            if entry.name in IGNORED_DIRS:
+                continue
+            if _has_meaningful_files(entry):
+                return True
+        elif entry.is_file():
+            return True
+    return False
+
+
 def list_slices(root: Path, config: dict[str, Any]) -> list[SliceInfo]:
     out: list[SliceInfo] = []
     for root_rel in get_configured_slice_dirs(config):
         root_abs = root / root_rel
         for name in list_subdirs(root_abs):
+            abs_dir = root_abs / name
+            if not _has_meaningful_files(abs_dir):
+                continue
             out.append(
                 {
                     "name": name,
                     "rootRel": root_rel,
                     "relDir": f"{root_rel}/{name}",
-                    "absDir": root_abs / name,
+                    "absDir": abs_dir,
                 }
             )
     return out

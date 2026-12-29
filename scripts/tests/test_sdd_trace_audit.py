@@ -398,5 +398,32 @@ class TestSddTraceAudit(unittest.TestCase):
             cleanup_workspace(root)
 
 
+    def test_sdd_ignores_leftover_empty_or_ignored_only_slice_dirs(self) -> None:
+        root = make_workspace(
+            {
+                "harness.config.json": json.dumps(base_config()),
+                "docs/PRODUCT_SPEC.md": "# Product\n",
+                "src/features/tasks/SPEC.md": "# Tasks\n",
+                "src/features/tasks/index.ts": "export const ok = 1;\n",
+                "src/features/tasks/tasks.test.ts": "// unit\n",
+                "src/features/tasks/tasks.e2e.ts": "// e2e\n",
+                "src/features/stale_cache/__pycache__/mod.cpython-312.pyc": "bin",
+                "src/features/stale_dot/.DS_Store": "meta",
+            }
+        )
+        try:
+            (root / "src/features/stale_empty/nested").mkdir(parents=True, exist_ok=True)
+            ok_res = run_inproc(CHECK_HARNESS, root, ["--only=sdd"])
+            self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+
+            # Adding a real file activates SDD validation immediately
+            (root / "src/features/stale_cache/service.py").write_text("x = 1\n", encoding="utf-8")
+            fail_res = run_inproc(CHECK_HARNESS, root, ["--only=sdd"])
+            self.assertEqual(fail_res.returncode, 1)
+            self.assertIn("src/features/stale_cache/SPEC.md が存在しません", fail_res.stderr)
+        finally:
+            cleanup_workspace(root)
+
+
 if __name__ == "__main__":
     unittest.main()
